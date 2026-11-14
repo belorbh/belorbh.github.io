@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.5.1';
+const VERSAO = '1.5.2';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -39,6 +39,7 @@ const S = {
   periodo: ls.get('belor_periodo', 'mes'),
   funilTipo: ls.get('belor_ftipo', 'geral'),
   redeSel: ls.get('belor_rede', 'tt'),
+  cliPer: ls.get('belor_cliper', '30'), cliDe: ls.get('belor_clide', ''), cliAte: ls.get('belor_cliate', ''),
   funilOrient: ls.get('belor_forient', 'h'),
   metasLocais: ls.get('belor_metas', {}),
   oculto: ls.get('belor_oculto', false),
@@ -467,6 +468,70 @@ function origemBars(o, dica) {
 }
 const somaOrigens = rows => { const o = {}; rows.forEach(r => { for (const k in (r.origens || {})) o[k] = (o[k] || 0) + (r.origens[k] || 0); }); return o; };
 
+/* ---------------- clientes por período (7, 30, 90 dias ou datas escolhidas) ---------------- */
+const COR_ORIGEM = { 'Instagram': 'var(--ig)', 'TikTok': 'var(--tt)', 'Viu a loja na rua': 'var(--gold)', 'Indicação': 'var(--s3)', 'Site': 'var(--s1)', 'Google': 'var(--s4)', 'Já cadastrado': 'var(--ghost)', 'Não informado': 'var(--ghost)', 'Sem origem': 'var(--grid)' };
+const ORDEM_ORIGEM = ['Instagram', 'TikTok', 'Viu a loja na rua', 'Indicação', 'Site', 'Google'];
+const corOrigem = n => COR_ORIGEM[n] || 'var(--s2)';
+function janelaCli(hoje) {
+  const p = S.cliPer || '30';
+  if (p === 'custom' && S.cliDe && S.cliAte) { const n = Math.round((Date.parse(S.cliAte) - Date.parse(S.cliDe)) / 864e5) + 1; return { ini: S.cliDe, fim: S.cliAte, n, nome: `${ddmm(S.cliDe)} a ${ddmm(S.cliAte)}` }; }
+  const n = p === '7' ? 7 : p === '90' ? 90 : 30;
+  return { ini: addDias(hoje, -(n - 1)), fim: hoje, n, nome: `últimos ${n} dias` };
+}
+function resumoCli(ini, fim) {
+  const cli = (S.data.clientes || []).filter(r => r.data >= ini && r.data <= fim);
+  const novos = sum(cli, r => r.novos) || 0, o = somaOrigens(cli), comOrig = Object.values(o).reduce((t, v) => t + v, 0);
+  if (novos > comOrig) o['Sem origem'] = novos - comOrig;
+  const det = (S.data.vendas || []).filter(r => r.data >= ini && r.data <= fim && r.detalhe && r.vendas != null && r.sem_cad_vendas != null);
+  const vendas = sum(det, r => r.vendas), sem = sum(det, r => r.sem_cad_vendas);
+  return { cli, novos, o, vendas, sem, pc: vendas ? (vendas - sem) / vendas : null, diasDet: det.length };
+}
+function cardCliPeriodo() {
+  const hoje = hojeISO(), J = janelaCli(hoje), primeiro = ((S.data.clientes || [])[0] || {}).data;
+  const a = resumoCli(J.ini, J.fim), fimB = addDias(J.ini, -1), b = resumoCli(addDias(fimB, -(J.n - 1)), fimB);
+  const temB = primeiro && primeiro <= addDias(fimB, -(J.n - 1));
+  const dl = temB && b.novos ? a.novos / b.novos - 1 : null;
+  const p = S.cliPer || '30';
+  let h = `<div class="seg" role="group" aria-label="Período dos clientes">${[['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['custom', 'Escolher']].map(([k, t]) => `<button data-act="cliPer" data-v="${k}" aria-pressed="${p === k}">${t}</button>`).join('')}</div>`;
+  if (p === 'custom') h += `<div class="card cli-datas"><label>De<input type="date" id="cliDe" value="${esc(S.cliDe || addDias(hoje, -29))}" max="${hoje}"></label><label>Até<input type="date" id="cliAte" value="${esc(S.cliAte || hoje)}" max="${hoje}"></label><button class="btn" data-act="cliAplicar">Ver</button></div>`;
+  h += `<div class="card hero fade-in"><div class="hero-l">Clientes novos · ${esc(J.nome)}</div>
+    <div class="hero-v num">${qtd(a.novos)}<small> ${a.novos === 1 ? 'cadastro' : 'cadastros'}</small></div>
+    <div class="hero-s"><b>${dec1(a.novos / J.n)}</b> por dia${dl != null && isFinite(dl) ? ` · <span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${pct(Math.abs(dl))}</span> vs ${J.n} dias antes (${qtd(b.novos)})` : ''}</div>
+    <div class="cli-mini"><div><span>Vendas com cadastro</span><b class="num">${a.pc != null ? pct(a.pc) : '—'}</b><i>${a.vendas ? qtd(a.vendas - a.sem) + ' de ' + qtd(a.vendas) + ' vendas' + (a.diasDet < sum(((S.data.vendas || []).filter(r => r.data >= J.ini && r.data <= J.fim && r.vendas)), () => 1) ? ' (dias com detalhe)' : '') : 'sem detalhe'}</i></div>
+      <div><span>Sem cadastro</span><b class="num">${a.vendas ? qtd(a.sem) : '—'}</b><i>clientes que não dá pra chamar de volta</i></div></div>`;
+  if (primeiro && J.ini < primeiro) h += `<div class="hint">Os cadastros começam em ${ddmm(primeiro)}: antes disso não há dado.</div>`;
+  h += `</div>`;
+  // de onde vieram: barras com variação contra o período anterior
+  const tot = Object.values(a.o).reduce((t, v) => t + v, 0);
+  if (tot) {
+    const nomes = Object.keys(a.o).filter(k => a.o[k] > 0).sort((x, y) => (x === 'Sem origem') - (y === 'Sem origem') || a.o[y] - a.o[x]);
+    const top = nomes[0], mudou = temB ? nomes.filter(n => n !== 'Sem origem').map(n => [n, (a.o[n] || 0) - (b.o[n] || 0)]).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0] : null;
+    h += `<div class="card"><div class="card-h"><div class="card-t">De onde vieram</div><div class="card-a">${qtd(tot)} clientes</div></div>
+      <div class="cli-stack" aria-hidden="true">${nomes.map(n => `<span style="width:${a.o[n] / tot * 100}%;background:${corOrigem(n)}"></span>`).join('')}</div>
+      <div class="cli-orig">${nomes.map(n => { const q = a.o[n], d = temB ? q - (b.o[n] || 0) : null; return `<div class="co-row"><i class="sw" style="background:${corOrigem(n)}"></i><span class="co-n">${esc(n)}</span><span class="co-q num">${qtd(q)}</span><span class="co-p">${pct(q / tot)}</span><span class="co-d ${d == null || n === 'Sem origem' ? '' : d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d == null || n === 'Sem origem' ? '' : d > 0 ? '▲ ' + d : d < 0 ? '▼ ' + Math.abs(d) : '='}</span></div>`; }).join('')}</div>
+      <div class="rd-ins">${top ? `<b>${esc(top)}</b> trouxe ${pct(a.o[top] / tot)} dos clientes novos.` : ''}${mudou && mudou[1] ? ` Maior mudança contra os ${J.n} dias antes: <b>${esc(mudou[0])}</b> ${mudou[1] > 0 ? '+' : '−'}${Math.abs(mudou[1])}.` : ''}</div>
+      ${a.o['Sem origem'] ? `<div class="hint">"Sem origem": cadastros cuja resposta de "Como nos conheceu" ainda não foi lida da Phibo.</div>` : ''}</div>`;
+    // cadastros por dia (ou por semana em período longo), coloridos pela origem
+    const porSemana = J.n > 35, grupos = [];
+    for (let d = J.ini; d <= J.fim; d = addDias(d, porSemana ? 7 : 1)) { const fimG = porSemana ? (addDias(d, 6) < J.fim ? addDias(d, 6) : J.fim) : d; grupos.push({ ini: d, fim: fimG }); }
+    grupos.forEach(g => { const rs = a.cli.filter(r => r.data >= g.ini && r.data <= g.fim); g.o = somaOrigens(rs); g.n = sum(rs, r => r.novos) || 0; const c = Object.values(g.o).reduce((t, v) => t + v, 0); if (g.n > c) g.o['Sem origem'] = g.n - c; });
+    const mx = Math.max(1, ...grupos.map(g => g.n)), W = 320, H = 130, base = 104, top0 = 10, bw = W / grupos.length, f1 = v => v.toFixed(1);
+    let svg = `<svg class="cli-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cadastros novos por ${porSemana ? 'semana' : 'dia'}">`;
+    grupos.forEach((g, i) => {
+      let y = base; const x = i * bw + bw * 0.15, w = Math.max(1.5, bw * 0.7);
+      nomes.forEach(n => { const q = g.o[n] || 0; if (!q) return; const hh = q / mx * (base - top0); y -= hh; svg += `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(Math.max(0.8, hh - 0.6))}" style="fill:${corOrigem(n)}"><title>${porSemana ? 'Semana de ' : ''}${ddmm(g.ini)}: ${n} ${q}</title></rect>`; });
+      if (!g.n) svg += `<rect x="${f1(x)}" y="${base - 1.5}" width="${f1(w)}" height="1.5" style="fill:var(--grid)"/>`;
+      if (grupos.length <= 10 && g.n) svg += `<text class="cli-num" x="${f1(x + w / 2)}" y="${f1(y - 3)}" text-anchor="middle">${g.n}</text>`;
+    });
+    const marcas = grupos.length <= 8 ? grupos.map((g, i) => i) : [0, Math.floor(grupos.length / 3), Math.floor(grupos.length * 2 / 3), grupos.length - 1];
+    marcas.forEach((i, k) => { const an = k === 0 ? 'start' : k === marcas.length - 1 && grupos.length > 8 ? 'end' : 'middle'; const x = an === 'start' ? i * bw + 1 : an === 'end' ? W - 1 : i * bw + bw / 2; svg += `<text class="rd-x" x="${f1(x)}" y="${H - 6}" text-anchor="${an}">${ddmm(grupos[i].ini)}</text>`; });
+    svg += '</svg>';
+    h += `<div class="card"><div class="card-h"><div class="card-t">Cadastros por ${porSemana ? 'semana' : 'dia'}</div><div class="card-a">${esc(J.nome)}</div></div>${svg}
+      <div class="rd-leg">${nomes.map(n => `<span><i class="lg" style="background:${corOrigem(n)}"></i>${esc(n)}</span>`).join('')}</div></div>`;
+  }
+  return h;
+}
+
 function telaClientes() {
   const hoje = hojeISO(), M = metas(), { y, m } = ymd(hoje), ini = isoDe(y, m, 1);
   const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y, iniAnt = isoDe(py, pm, 1), fimAnt = isoDe(py, pm, diasNoMes(py, pm));
@@ -481,7 +546,7 @@ function telaClientes() {
   }
   const com = vM != null && sM != null ? vM - sM : null, pc = vM ? com / vM : null, st = status(pc, M.cadastro, 'up');
   const falta = vM && pc != null && pc < M.cadastro ? Math.max(0, Math.ceil(M.cadastro * vM - com)) : 0;
-  let h = '';
+  let h = cardCliPeriodo() + `<div class="sec-t">Este mês · ${MES[m - 1]}</div>`;
   // 1) cadastros no mês
   h += `<div class="card hero fade-in"><div class="hero-l">Vendas com cadastro · ${MES[m - 1]}</div>
     <div class="hero-v num">${com != null && vM ? qtd(com) : '—'}<small> de ${vM ? qtd(vM) : '—'} vendas</small></div>
@@ -520,19 +585,6 @@ function telaClientes() {
       ${L.ltvRecompra != null ? `<div class="row"><span>Compraram 2 vezes ou mais</span><span class="num">${qtd(L.ltvRecompra)} <i style="font-style:normal;color:var(--muted)">(${pct(L.ltvRecompra / L.ltvCli)})</i></span></div>` : ''}
       ${L.ltvTop10 ? `<div class="row"><span>Top 10% (${qtd(n10)} clientes)</span><span class="num">${brlK(L.ltvTop10)} <i style="font-style:normal;color:var(--muted)">(${pct(L.ltvTop10 / L.ltvValor)} do total)</i></span></div>` : ''}
       ${seVoltar ? `<div class="hint">Alavanca: se cada cliente voltar <b>mais 1 vez</b>, o LTV vai para cerca de <b>${brl0(seVoltar)}</b>. Venda sem cadastro não entra na conta, porque esse cliente não dá pra chamar de volta.</div>` : ''}</div>`;
-  }
-  // 3) de onde vêm
-  const oMes = somaOrigens(doMes), tot = Object.values(oMes).reduce((t, v) => t + v, 0);
-  if (tot) {
-    const top = Object.entries(oMes).sort((a, b) => b[1] - a[1])[0];
-    h += `<div class="card"><div class="card-h"><div class="card-t">De onde vêm os clientes novos</div><div class="card-a">${qtd(tot)} no mês</div></div>${origemBars(oMes)}
-      <div class="hint">É o que o cliente responde em "Como nos conheceu" no cadastro. ${top ? `Mais forte: <b>${esc(top[0])}</b>.` : ''}</div></div>`;
-  }
-  // 4) cadastros por dia
-  const dias = []; for (let i = 13; i >= 0; i--) dias.push(addDias(hoje, -i));
-  if (cli.some(r => dias.includes(r.data) && r.novos)) {
-    const it = dias.map(d => { const r = cli.find(x => x.data === d), q = r ? (r.novos || 0) : 0; return { v: q, tick: String(+d.slice(8)), cls: d === hoje ? 'today' : '', t1: `${cap(DSEML[dowOf(d)])}, ${ddmm(d)}`, t2: `${qtd(q)} ${q === 1 ? 'cadastro novo' : 'cadastros novos'}`, t3: r && r.origens && Object.keys(r.origens).length ? Object.entries(r.origens).map(e => e[0] + ' ' + e[1]).join(' · ') : '' }; });
-    h += `<div class="card"><div class="card-h"><div class="card-t">Cadastros novos por dia</div><div class="card-a">últimos 14 dias</div></div>${barras(it, { h: 140, aria: 'Cadastros novos por dia' })}</div>`;
   }
   if (!cli.length) h += `<div class="card"><div class="hint">Os números de clientes aparecem aqui assim que o leitor da loja for atualizado (versão 2.1). Os de cadastro das vendas já vêm da Phibo.</div></div>`;
   return h;
@@ -1188,6 +1240,12 @@ document.addEventListener('click', async e => {
   if (t.dataset.per) { S.periodo = t.dataset.per; ls.set('belor_periodo', S.periodo); S._mesmaTela = true; render(); return; }
   if (t.id === 'btnSync') { await buscar(S.pin); S._mesmaTela = true; render(); toast(S.erro ? 'Não deu pra atualizar agora' : 'Atualizado'); return; }
   const act = t.dataset.act;
+  if (act === 'cliPer') { S.cliPer = t.dataset.v; ls.set('belor_cliper', S.cliPer); S._mesmaTela = true; render(); return; }
+  if (act === 'cliAplicar') {
+    const de = ($('#cliDe') || {}).value, ate = ($('#cliAte') || {}).value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(de || '') || !/^\d{4}-\d{2}-\d{2}$/.test(ate || '')) { toast('Escolha as duas datas'); return; }
+    S.cliDe = de <= ate ? de : ate; S.cliAte = de <= ate ? ate : de; ls.set('belor_clide', S.cliDe); ls.set('belor_cliate', S.cliAte); S._mesmaTela = true; render(); return;
+  }
   if (act === 'rede') { S.redeSel = t.dataset.v; ls.set('belor_rede', S.redeSel); S._mesmaTela = true; render(); return; }
   if (act === 'ftipo') { S.funilTipo = t.dataset.v; ls.set('belor_ftipo', S.funilTipo); S._mesmaTela = true; render(); return; }
   if (act === 'forient') { S.funilOrient = S.funilOrient === 'h' ? 'v' : 'h'; ls.set('belor_forient', S.funilOrient); S._mesmaTela = true; render(); return; }
