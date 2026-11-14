@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.5.2';
+const VERSAO = '1.5.3';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -475,6 +475,11 @@ const corOrigem = n => COR_ORIGEM[n] || 'var(--s2)';
 function janelaCli(hoje) {
   const p = S.cliPer || '30';
   if (p === 'custom' && S.cliDe && S.cliAte) { const n = Math.round((Date.parse(S.cliAte) - Date.parse(S.cliDe)) / 864e5) + 1; return { ini: S.cliDe, fim: S.cliAte, n, nome: `${ddmm(S.cliDe)} a ${ddmm(S.cliAte)}` }; }
+  if (p === 'mes') {
+    const ini = hoje.slice(0, 8) + '01', n = +hoje.slice(8, 10), fimA = addDias(ini, -1), iniA = fimA.slice(0, 8) + '01';
+    const fimB = addDias(iniA, Math.min(n, +fimA.slice(8, 10)) - 1);
+    return { ini, fim: hoje, n, nome: MES[+hoje.slice(5, 7) - 1] + ' até ' + ddmm(hoje), iniB: iniA, fimB, nomeB: MES[+fimA.slice(5, 7) - 1].slice(0, 3) + ' até dia ' + (+fimB.slice(8, 10)) };
+  }
   const n = p === '7' ? 7 : p === '90' ? 90 : 30;
   return { ini: addDias(hoje, -(n - 1)), fim: hoje, n, nome: `últimos ${n} dias` };
 }
@@ -488,15 +493,16 @@ function resumoCli(ini, fim) {
 }
 function cardCliPeriodo() {
   const hoje = hojeISO(), J = janelaCli(hoje), primeiro = ((S.data.clientes || [])[0] || {}).data;
-  const a = resumoCli(J.ini, J.fim), fimB = addDias(J.ini, -1), b = resumoCli(addDias(fimB, -(J.n - 1)), fimB);
-  const temB = primeiro && primeiro <= addDias(fimB, -(J.n - 1));
+  const fimB = J.fimB || addDias(J.ini, -1), iniB = J.iniB || addDias(fimB, -(J.n - 1)), nomeB = J.nomeB || `${J.n} dias antes`;
+  const a = resumoCli(J.ini, J.fim), b = resumoCli(iniB, fimB);
+  const temB = primeiro && primeiro <= iniB;
   const dl = temB && b.novos ? a.novos / b.novos - 1 : null;
   const p = S.cliPer || '30';
-  let h = `<div class="seg" role="group" aria-label="Período dos clientes">${[['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['custom', 'Escolher']].map(([k, t]) => `<button data-act="cliPer" data-v="${k}" aria-pressed="${p === k}">${t}</button>`).join('')}</div>`;
+  let h = `<div class="seg" role="group" aria-label="Período dos clientes">${[['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['mes', 'Mês'], ['custom', 'Escolher']].map(([k, t]) => `<button data-act="cliPer" data-v="${k}" aria-pressed="${p === k}">${t}</button>`).join('')}</div>`;
   if (p === 'custom') h += `<div class="card cli-datas"><label>De<input type="date" id="cliDe" value="${esc(S.cliDe || addDias(hoje, -29))}" max="${hoje}"></label><label>Até<input type="date" id="cliAte" value="${esc(S.cliAte || hoje)}" max="${hoje}"></label><button class="btn" data-act="cliAplicar">Ver</button></div>`;
   h += `<div class="card hero fade-in"><div class="hero-l">Clientes novos · ${esc(J.nome)}</div>
     <div class="hero-v num">${qtd(a.novos)}<small> ${a.novos === 1 ? 'cadastro' : 'cadastros'}</small></div>
-    <div class="hero-s"><b>${dec1(a.novos / J.n)}</b> por dia${dl != null && isFinite(dl) ? ` · <span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${pct(Math.abs(dl))}</span> vs ${J.n} dias antes (${qtd(b.novos)})` : ''}</div>
+    <div class="hero-s"><b>${dec1(a.novos / J.n)}</b> por dia${dl != null && isFinite(dl) ? ` · <span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${pct(Math.abs(dl))}</span> vs ${esc(nomeB)} (${qtd(b.novos)})` : ''}</div>
     <div class="cli-mini"><div><span>Vendas com cadastro</span><b class="num">${a.pc != null ? pct(a.pc) : '—'}</b><i>${a.vendas ? qtd(a.vendas - a.sem) + ' de ' + qtd(a.vendas) + ' vendas' + (a.diasDet < sum(((S.data.vendas || []).filter(r => r.data >= J.ini && r.data <= J.fim && r.vendas)), () => 1) ? ' (dias com detalhe)' : '') : 'sem detalhe'}</i></div>
       <div><span>Sem cadastro</span><b class="num">${a.vendas ? qtd(a.sem) : '—'}</b><i>clientes que não dá pra chamar de volta</i></div></div>`;
   if (primeiro && J.ini < primeiro) h += `<div class="hint">Os cadastros começam em ${ddmm(primeiro)}: antes disso não há dado.</div>`;
@@ -509,7 +515,7 @@ function cardCliPeriodo() {
     h += `<div class="card"><div class="card-h"><div class="card-t">De onde vieram</div><div class="card-a">${qtd(tot)} clientes</div></div>
       <div class="cli-stack" aria-hidden="true">${nomes.map(n => `<span style="width:${a.o[n] / tot * 100}%;background:${corOrigem(n)}"></span>`).join('')}</div>
       <div class="cli-orig">${nomes.map(n => { const q = a.o[n], d = temB ? q - (b.o[n] || 0) : null; return `<div class="co-row"><i class="sw" style="background:${corOrigem(n)}"></i><span class="co-n">${esc(n)}</span><span class="co-q num">${qtd(q)}</span><span class="co-p">${pct(q / tot)}</span><span class="co-d ${d == null || n === 'Sem origem' ? '' : d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d == null || n === 'Sem origem' ? '' : d > 0 ? '▲ ' + d : d < 0 ? '▼ ' + Math.abs(d) : '='}</span></div>`; }).join('')}</div>
-      <div class="rd-ins">${top ? `<b>${esc(top)}</b> trouxe ${pct(a.o[top] / tot)} dos clientes novos.` : ''}${mudou && mudou[1] ? ` Maior mudança contra os ${J.n} dias antes: <b>${esc(mudou[0])}</b> ${mudou[1] > 0 ? '+' : '−'}${Math.abs(mudou[1])}.` : ''}</div>
+      <div class="rd-ins">${top ? `<b>${esc(top)}</b> trouxe ${pct(a.o[top] / tot)} dos clientes novos.` : ''}${mudou && mudou[1] ? ` Maior mudança contra ${esc(nomeB)}: <b>${esc(mudou[0])}</b> ${mudou[1] > 0 ? '+' : '−'}${Math.abs(mudou[1])}.` : ''}</div>
       ${a.o['Sem origem'] ? `<div class="hint">"Sem origem": cadastros cuja resposta de "Como nos conheceu" ainda não foi lida da Phibo.</div>` : ''}</div>`;
     // cadastros por dia (ou por semana em período longo), coloridos pela origem
     const porSemana = J.n > 35, grupos = [];
