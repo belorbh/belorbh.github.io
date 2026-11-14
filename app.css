@@ -346,3 +346,61 @@ details.tipbox .tb b{color:var(--text)}
 .kt-d{font-size:10.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg-tit{grid-template-columns:auto;grid-auto-columns:1fr}
 .seg-l{align-self:center;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 8px 0 6px}
+
+/* ---------- v1.5.1: redes dia a dia (Funil) ---------- */
+:root{--tt:#2ad0e0;--tt-2:#fe2c55;--ig:#e1306c;--ig-2:#f58529}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--tt:#0b9bab;--tt-2:#e01e4b;--ig:#c2185b;--ig-2:#e0701f}}
+.sec-t{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:22px 4px 10px}
+.rede{position:relative;overflow:hidden}
+.rede::before{content:"";position:absolute;inset:0 0 auto 0;height:3px}
+.rede-tt::before{background:linear-gradient(90deg,var(--tt),var(--tt-2))}
+.rede-ig::before{background:linear-gradient(90deg,var(--ig-2),var(--ig),#8134af)}
+.rede-h{display:flex;align-items:center;gap:10px}
+.rede-logo{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-weight:800;font-size:12px;color:#fff;flex:none;letter-spacing:.02em}
+.rede-tt .rede-logo{background:linear-gradient(135deg,var(--tt) 0%,#111 55%,var(--tt-2) 100%)}
+.rede-ig .rede-logo{background:linear-gradient(135deg,var(--ig-2),var(--ig) 55%,#8134af)}
+.rede-n{min-width:0;flex:1}
+.rede-t{font-weight:800;font-size:15px}
+.rede-c{font-size:11.5px;color:var(--muted)}
+.rede-tot{text-align:right;display:flex;flex-direction:column;align-items:flex-end}
+.rede-tot b{font-size:18px;letter-spacing:-.02em}
+.rede-tot span{font-size:10.5px;color:var(--muted)}
+.rede-sub{font-size:11.5px;color:var(--text-2);margin:12px 0 8px}
+.ktiles.k4{grid-template-columns:repeat(2,1fr)}
+@media (min-width:520px){.ktiles.k4{grid-template-columns:repeat(4,1fr)}}
+.rd-ins{margin-top:10px;font-size:12.5px;line-height:1.45;padding:9px 11px;border-radius:12px;background:var(--info-soft);color:var(--text-2)}
+.rd-ins.bom{background:var(--good-soft)}
+.rd-ins.ruim{background:var(--bad-soft)}
+.rd-ins b{color:var(--text)}
+.rd-tit{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 0 6px}
+.rd-svg{width:100%;height:auto;display:block}
+.rd-bar.abaixo{opacity:.38}
+.rd-tt .rd-bar{fill:var(--tt)}
+.rd-ig .rd-bar{fill:var(--ig)}
+.rd-vazio{fill:var(--grid)}
+.rd-media{stroke:var(--text-2);stroke-width:1;stroke-dasharray:3 3;opacity:.7}
+.rd-mt{font-size:9px;fill:var(--text-2);font-weight:700}
+.rd-x{font-size:8.5px;fill:var(--muted)}
+.rd-leg{display:flex;gap:12px;flex-wrap:wrap;font-size:10.5px;color:var(--muted);margin-top:4px}
+.rd-leg .lg{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.rede-tt .lg.acima{background:var(--tt)}.rede-tt .lg.abaixo{background:var(--tt);opacity:.38}
+.rede-ig .lg.acima{background:var(--ig)}.rede-ig .lg.abaixo{background:var(--ig);opacity:.38}
+.lg.vazio{background:var(--grid)}
+.rd-lista{display:flex;flex-direction:column}
+.rd-row{display:flex;gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+.rd-row:first-child{border-top:0}
+.rd-d{width:38px;flex:none;display:flex;flex-direction:column;line-height:1.15}
+.rd-d b{font-size:12px;text-transform:capitalize}
+.rd-d span{font-size:10.5px;color:var(--muted)}
+.rd-m{flex:1;min-width:0}
+.rd-top{display:flex;justify-content:space-between;align-items:baseline}
+.rd-v{font-weight:800;font-size:14px}
+.rd-v i{font-style:normal;font-weight:500;font-size:11px;color:var(--muted)}
+.rd-sel{font-size:10px}
+.rd-sel.up{color:var(--good-ink)}.rd-sel.down{color:var(--bad-ink)}
+.rd-trilho{height:5px;border-radius:3px;background:var(--surface-3);margin:5px 0 4px;overflow:hidden}
+.rd-fill{display:block;height:100%;border-radius:3px}
+.rede-tt .rd-fill{background:var(--tt)}.rede-ig .rd-fill{background:var(--ig)}
+.rd-fill.abaixo{opacity:.45}
+.rd-det{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rede .hint{font-size:11px;line-height:1.45;color:var(--muted);margin-top:12px}

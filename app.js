@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.5.0';
+const VERSAO = '1.5.1';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -38,6 +38,7 @@ const S = {
   tab: qs.get('tab') || ls.get('belor_tab', 'hoje'),
   periodo: ls.get('belor_periodo', 'mes'),
   funilTipo: ls.get('belor_ftipo', 'geral'),
+  redeSel: ls.get('belor_rede', 'tt'),
   funilOrient: ls.get('belor_forient', 'h'),
   metasLocais: ls.get('belor_metas', {}),
   oculto: ls.get('belor_oculto', false),
@@ -831,6 +832,99 @@ function telaFunil() {
   if (tipo === 'online') h += `<div class="fpanel-ins dim">Online = vendas com frete na Phibo. Pra separar WhatsApp e Direct, dá pra criar formas de pagamento por canal no Phibo.</div>`;
   h += `</div>`;
   h += `<div class="card"><div class="card-h"><div class="card-t">Números do período</div><div class="card-a">vs ${esc(J.nomeA)}</div></div>${tilesFunil(tipo, a, b)}</div>`;
+  const rs = S.redeSel === 'ig' ? 'ig' : 'tt';
+  h += `<div class="sec-t">Redes · dia a dia</div><div class="seg" role="group" aria-label="Rede">${[['tt', 'TikTok'], ['ig', 'Instagram']].map(([k, n]) => `<button data-act="rede" data-v="${k}" aria-pressed="${rs === k}">${n}</button>`).join('')}</div>` + cardRede(rs);
+  return h;
+}
+
+/* ---------------- redes: TikTok e Instagram (mês a mês e dia a dia) ---------------- */
+const REDES = {
+  tt: { nome: 'TikTok', sigla: 'TT', conta: '@belo_estilobh', views: 'ttViews', cont: 'ttVideos', contNome: ['vídeo', 'vídeos'], extra: 'ttPerfil', extraNome: 'Visitas ao perfil', extraCurto: 'visitas', total: 'ttTotal' },
+  ig: { nome: 'Instagram', sigla: 'IG', conta: '@belor_bh', views: 'igViews', cont: 'igCont', contNome: ['post', 'posts'], extra: 'igAlcance', extraNome: 'Alcance', extraCurto: 'alcance', total: 'igTotal', ganhos: 'igGanhos', perdidos: 'igPerdidos' },
+};
+const diaSem = iso => DSEM[new Date(iso + 'T12:00:00Z').getUTCDay()];
+// saldo de seguidores de um dia: diferença do total com o dia anterior; no Instagram, se faltar, ganhos − perdidos
+function saldoDia(R, org, iso) {
+  const i = org.findIndex(r => r.data === iso); if (i < 0) return null;
+  const r = org[i], ant = org.find(x => x.data === addDias(iso, -1));
+  if (r[R.total] != null && ant && ant[R.total] != null) return r[R.total] - ant[R.total];
+  if (R.ganhos && r[R.ganhos] != null && r[R.perdidos] != null) return r[R.ganhos] - r[R.perdidos];
+  return null;
+}
+function redeMes(R, org, ini, fim, fimTotal) {
+  const rs = org.filter(r => r.data >= ini && r.data <= fim);
+  const nDias = Math.round((Date.parse(fim) - Date.parse(ini)) / 864e5) + 1;
+  const soma = k => { const v = rs.filter(r => r[k] != null); return v.length ? v.reduce((t, r) => t + r[k], 0) : null; };
+  const views = soma(R.views), cont = soma(R.cont);
+  const ex = rs.filter(r => r[R.extra] != null);
+  const tot = org.filter(r => r[R.total] != null && r.data <= (fimTotal || fim));
+  const fimT = tot.filter(r => r.data >= ini).pop(), iniT = tot.filter(r => r.data < ini).pop() || tot.find(r => r.data >= ini);
+  let segDia = null;
+  if (fimT && iniT && fimT.data > iniT.data) segDia = (fimT[R.total] - iniT[R.total]) / ((Date.parse(fimT.data) - Date.parse(iniT.data)) / 864e5);
+  else if (R.ganhos) { const g = rs.filter(r => r[R.ganhos] != null && r[R.perdidos] != null); if (g.length) segDia = g.reduce((t, r) => t + r[R.ganhos] - r[R.perdidos], 0) / g.length; }
+  let melhor = null; rs.forEach(r => { if (r[R.views] != null && (!melhor || r[R.views] > melhor[R.views])) melhor = r; });
+  return { temDado: rs.some(r => r[R.views] != null || r[R.extra] != null), viewsDia: views != null ? views / nDias : null, porCont: views != null && cont ? views / cont : null, cont, extraDia: ex.length ? ex.reduce((t, r) => t + r[R.extra], 0) / ex.length : null, segDia, melhor };
+}
+function graficoRede(R, org, fim, cls) {
+  const N = 30, dias = []; for (let i = N - 1; i >= 0; i--) dias.push(addDias(fim, -i));
+  const val = dias.map(d => { const r = org.find(x => x.data === d); return r && r[R.views] != null ? r[R.views] : null; });
+  const ok = val.filter(v => v != null); if (!ok.length) return '';
+  const media = ok.reduce((t, v) => t + v, 0) / ok.length, max = Math.max(...ok, media) || 1;
+  const W = 320, H = 112, top = 14, base = 92, bw = W / N, f1 = v => v.toFixed(1);
+  let s = `<svg class="rd-svg ${cls}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(R.nome)}: visualizações por dia nos últimos 30 dias, média ${nf0.format(Math.round(media))}">`;
+  val.forEach((v, i) => {
+    const x = i * bw + bw * 0.16, w = bw * 0.68;
+    if (v == null) { s += `<rect class="rd-vazio" x="${f1(x)}" y="${base - 2}" width="${f1(w)}" height="2" rx="1"/>`; return; }
+    const hgt = Math.max(2, (v / max) * (base - top));
+    s += `<rect class="rd-bar ${v >= media ? 'acima' : 'abaixo'}" x="${f1(x)}" y="${f1(base - hgt)}" width="${f1(w)}" height="${f1(hgt)}" rx="2"><title>${ddmm(dias[i])}: ${nf0.format(v)} visualizações</title></rect>`;
+  });
+  const ym = base - (media / max) * (base - top);
+  s += `<line class="rd-media" x1="0" x2="${W}" y1="${f1(ym)}" y2="${f1(ym)}"/><text class="rd-mt" x="${W - 2}" y="${f1(ym - 4)}" text-anchor="end">média ${nCompacto(Math.round(media))}</text>`;
+  [[0, 'start', 1], [10, 'middle'], [20, 'middle'], [29, 'end', W - 1]].forEach(([i, an, x]) => { s += `<text class="rd-x" x="${f1(x != null ? x : i * bw + bw / 2)}" y="${H - 4}" text-anchor="${an}">${ddmm(dias[i])}</text>`; });
+  return s + '</svg>';
+}
+function cardRede(k) {
+  const R = REDES[k], org = (S.data && S.data.organico) || [], hoje = hojeISO();
+  const comDado = org.filter(r => r.data <= hoje && (r[R.views] != null || r[R.extra] != null));
+  if (!comDado.length) return '';
+  const ult = comDado[comDado.length - 1].data, ini = ult.slice(0, 8) + '01';
+  const pFim = addDias(ini, -1), pIni = pFim.slice(0, 8) + '01';
+  const a = redeMes(R, org, ini, ult, hoje), b = redeMes(R, org, pIni, pFim);
+  const mA = MES[+ult.slice(5, 7) - 1], mB = MES[+pFim.slice(5, 7) - 1];
+  const tot = org.filter(r => r[R.total] != null && r.data <= hoje).pop();
+  const fN = v => nCompacto(v == null ? null : Math.round(v));
+  const fS = v => v == null ? '—' : OCULTO() ? '••' : (v >= 0 ? '+' : '−') + nf0.format(Math.abs(Math.round(v)));
+  const tile = (n, v, w, fmt, sub) => {
+    const dl = b.temDado && v != null && w ? v / w - 1 : null;
+    return `<div class="kt"><div class="kt-l">${esc(n)}</div><div class="kt-v num">${fmt(v)}</div><div class="kt-d">${dl != null && isFinite(dl) ? `<span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${pct(Math.abs(dl))}</span> vs ${mB.slice(0, 3)}` : esc(sub || '')}</div></div>`;
+  };
+  let h = `<div class="card rede rede-${k} fade-in"><div class="rede-h"><span class="rede-logo" aria-hidden="true">${R.sigla}</span><div class="rede-n"><div class="rede-t">${R.nome}</div><div class="rede-c">${R.conta}</div></div>
+    <div class="rede-tot"><b class="num">${tot ? fN(tot[R.total]) : '—'}</b><span>${tot ? 'seguidores · ' + ddmm(tot.data) : 'seguidores'}</span></div></div>`;
+  h += `<div class="rede-sub">${cap(mA)} até ${ddmm(ult)}, por dia, comparado com ${mB}</div>`;
+  h += `<div class="ktiles k4">
+    ${tile('Views dos posts/dia', a.viewsDia, b.viewsDia, fN, 'pela data do post')}
+    ${tile('Média por ' + R.contNome[0], a.porCont, b.porCont, fN, (a.cont || 0) + ' ' + R.contNome[a.cont === 1 ? 0 : 1])}
+    ${tile(R.extraNome + '/dia', a.extraDia, b.extraDia, fN, '')}
+    ${tile('Seguidores/dia', a.segDia, b.segDia, fS, 'pelo total')}
+  </div>`;
+  const dlV = a.viewsDia != null && b.viewsDia ? a.viewsDia / b.viewsDia - 1 : null;
+  const dlE = a.extraDia != null && b.extraDia ? a.extraDia / b.extraDia - 1 : null;
+  if (dlV != null || a.melhor) h += `<div class="rd-ins ${dlV == null ? '' : dlV >= 0 ? 'bom' : 'ruim'}">${dlV != null ? `Views dos posts ${pct(Math.abs(dlV))} ${dlV >= 0 ? 'acima' : 'abaixo'} de ${mB} (os do fim do mês ainda estão somando).` : ''}${dlE != null ? ` ${R.extraNome} ${pct(Math.abs(dlE))} ${dlE >= 0 ? 'acima' : 'abaixo'}.` : ''}${a.melhor ? ` Melhor dia do mês: <b>${diaSem(a.melhor.data)} ${ddmm(a.melhor.data)}</b> com ${nf0.format(a.melhor[R.views])} views.` : ''}</div>`;
+  h += `<div class="rd-tit">Últimos 30 dias · visualizações</div>${graficoRede(R, org, ult, 'rd-' + k)}
+    <div class="rd-leg"><span><i class="lg acima"></i>acima da média</span><span><i class="lg abaixo"></i>abaixo</span><span><i class="lg vazio"></i>sem post</span></div>`;
+  const ult14 = []; for (let i = 0; i < 14; i++) ult14.push(addDias(ult, -i));
+  const rs = ult14.map(d => org.find(r => r.data === d) || { data: d });
+  const vs = rs.map(r => r[R.views]).filter(v => v != null), mx = Math.max(1, ...vs), md = vs.length ? vs.reduce((t, v) => t + v, 0) / vs.length : null;
+  h += `<div class="rd-tit">Dia a dia</div><div class="rd-lista">`;
+  rs.forEach(r => {
+    const v = r[R.views], c = r[R.cont], e = r[R.extra], sd = saldoDia(R, org, r.data);
+    const det = [c != null ? c + ' ' + R.contNome[c === 1 ? 0 : 1] : null, e != null ? nf0.format(e) + ' ' + R.extraCurto : null, sd != null ? fS(sd) + ' seg.' : null].filter(Boolean).join(' · ');
+    h += `<div class="rd-row"><div class="rd-d"><b>${diaSem(r.data)}</b><span>${ddmm(r.data)}</span></div>
+      <div class="rd-m"><div class="rd-top"><span class="rd-v num">${v != null ? nf0.format(v) + ' <i>views</i>' : '<i>sem post</i>'}</span>${v != null && md != null ? `<span class="rd-sel ${v >= md ? 'up' : 'down'}">${v >= md ? '▲' : '▼'}</span>` : ''}</div>
+      <div class="rd-trilho"><span class="rd-fill ${v != null && md != null && v >= md ? 'acima' : 'abaixo'}" style="width:${v != null ? Math.max(2, Math.round(v / mx * 100)) : 0}%"></span></div>
+      <div class="rd-det">${det || '&nbsp;'}</div></div></div>`;
+  });
+  h += `</div><div class="hint">Views contam no dia em que o ${R.contNome[0]} foi publicado. O Metricool fecha os números com 1 a 2 dias de atraso.${k === 'tt' ? ' Seguidores por dia só aparecem quando o Metricool registra o total nos dois dias.' : ''}</div></div>`;
   return h;
 }
 
@@ -1094,6 +1188,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.per) { S.periodo = t.dataset.per; ls.set('belor_periodo', S.periodo); S._mesmaTela = true; render(); return; }
   if (t.id === 'btnSync') { await buscar(S.pin); S._mesmaTela = true; render(); toast(S.erro ? 'Não deu pra atualizar agora' : 'Atualizado'); return; }
   const act = t.dataset.act;
+  if (act === 'rede') { S.redeSel = t.dataset.v; ls.set('belor_rede', S.redeSel); S._mesmaTela = true; render(); return; }
   if (act === 'ftipo') { S.funilTipo = t.dataset.v; ls.set('belor_ftipo', S.funilTipo); S._mesmaTela = true; render(); return; }
   if (act === 'forient') { S.funilOrient = S.funilOrient === 'h' ? 'v' : 'h'; ls.set('belor_forient', S.funilOrient); S._mesmaTela = true; render(); return; }
   if (act === 'pushTotal') {
