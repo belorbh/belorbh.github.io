@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.5.3';
+const VERSAO = '1.5.4';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -39,6 +39,7 @@ const S = {
   periodo: ls.get('belor_periodo', 'mes'),
   funilTipo: ls.get('belor_ftipo', 'geral'),
   redeSel: ls.get('belor_rede', 'tt'),
+  funilCustom: ls.get('belor_fcustom', false), fDe: ls.get('belor_fde', ''), fAte: ls.get('belor_fate', ''),
   cliPer: ls.get('belor_cliper', '30'), cliDe: ls.get('belor_clide', ''), cliAte: ls.get('belor_cliate', ''),
   funilOrient: ls.get('belor_forient', 'h'),
   metasLocais: ls.get('belor_metas', {}),
@@ -605,6 +606,10 @@ let funilSeq = 0;
 // Período atual e o anterior do mesmo tamanho (pra comparar)
 function janelaFunil(per, hoje) {
   const { y, m, d } = ymd(hoje);
+  if (per === 'custom' && S.fDe && S.fAte) {
+    const n = Math.round((Date.parse(S.fAte) - Date.parse(S.fDe)) / 864e5), fimA = addDias(S.fDe, -1);
+    return { ini: S.fDe, fim: S.fAte, iniA: addDias(fimA, -n), fimA, nome: ddmm(S.fDe) + ' a ' + ddmm(S.fAte), nomeA: (n + 1) + ' dias antes', custom: true };
+  }
   if (per === 'hoje') return { ini: hoje, fim: hoje, iniA: addDias(hoje, -1), fimA: addDias(hoje, -1), nome: 'hoje', nomeA: 'ontem' };
   if (per === '7d') return { ini: addDias(hoje, -6), fim: hoje, iniA: addDias(hoje, -13), fimA: addDias(hoje, -7), nome: 'últimos 7 dias', nomeA: '7 dias antes' };
   const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y;
@@ -866,18 +871,20 @@ function tilesFunil(tipo, a, b) {
 }
 
 function telaFunil() {
-  const hoje = hojeISO(), tipo = S.funilTipo || 'geral', J = janelaFunil(S.periodo, hoje);
+  const hoje = hojeISO(), tipo = S.funilTipo || 'geral', perF = S.funilCustom && S.fDe && S.fAte ? 'custom' : S.periodo, J = janelaFunil(perF, hoje);
   // anúncios e redes chegam com o boletim da manhã: compara períodos do mesmo tamanho até o último dia com dado
   const D = S.data || {}, fonte = tipo === 'pago' ? (D.anuncios || []) : (D.organico || []), ultimoDado = fonte.map(r => r.data).filter(x => x <= hoje).sort().pop();
   const fimRedes = (tipo === 'pago' || tipo === 'organico') && ultimoDado && ultimoDado < J.fim && ultimoDado >= J.ini ? ultimoDado : J.fim;
   const dias = Math.round((Date.parse(fimRedes) - Date.parse(J.ini)) / 864e5);
   const a = somaFunil(J.ini, fimRedes), b = somaFunil(J.iniA, (tipo === 'pago' || tipo === 'organico') ? addDias(J.iniA, dias) : J.fimA);
-  const E = etapasFunil(tipo, a, S.periodo), pior = taxasFunil(E), orient = S.funilOrient || 'h';
-  a._pc = pCadFunil(a, S.periodo);
+  const E = etapasFunil(tipo, a, perF), pior = taxasFunil(E), orient = S.funilOrient || 'h';
+  a._pc = pCadFunil(a, perF);
   const titulo = { geral: 'Funil geral', pago: 'Tráfego pago · Meta Ads', organico: 'Orgânico · Instagram + TikTok', loja: 'Vendas · Loja física', online: 'Vendas · Online' }[tipo];
   let h = `<div class="seg seg-tit" role="group" aria-label="Funil de tráfego"><span class="seg-l">Tráfego</span>${FUNIL_TIPOS.map(([k, t]) => `<button data-act="ftipo" data-v="${k}" aria-pressed="${tipo === k}">${t}</button>`).join('')}</div>`;
   h += `<div class="seg seg-tit" role="group" aria-label="Funil de vendas"><span class="seg-l">Vendas</span>${FUNIL_VENDAS.map(([k, t]) => `<button data-act="ftipo" data-v="${k}" aria-pressed="${tipo === k}">${t}</button>`).join('')}</div>`;
-  h += `<div class="seg" role="group" aria-label="Período">${[['hoje', 'Hoje'], ['7d', '7 dias'], ['mes', 'Mês']].map(([k, t]) => `<button data-per="${k}" aria-pressed="${S.periodo === k}">${t}</button>`).join('')}</div>`;
+  h += `<div class="seg" role="group" aria-label="Período">${[['hoje', 'Hoje'], ['7d', '7 dias'], ['mes', 'Mês']].map(([k, t]) => `<button data-per="${k}" aria-pressed="${perF === k}">${t}</button>`).join('')}<button data-act="fCustom" aria-pressed="${!!S.funilCustom}">Escolher</button></div>`;
+  if (S.funilCustom) h += `<div class="card cli-datas"><label>De<input type="date" id="fDe" value="${esc(S.fDe || addDias(hoje, -29))}" max="${hoje}"></label><label>Até<input type="date" id="fAte" value="${esc(S.fAte || hoje)}" max="${hoje}"></label><button class="btn" data-act="fAplicar">Ver</button></div>`;
+  if (S.funilCustom && !(S.fDe && S.fAte)) return h + `<div class="card"><div class="hint">Escolha as datas e toque em <b>Ver</b>.</div></div>`;
   h += `<div class="fpanel fade-in"><div class="fpanel-h"><div><div class="fpanel-t">${titulo}</div><div class="fpanel-a">${cap(J.nome)}${fimRedes !== J.fim ? ' · até ' + ddmm(fimRedes) : ''}</div></div>
     <button class="fpanel-b" data-act="forient" aria-label="Girar o funil">${orient === 'h' ? '↕' : '↔'}</button></div>
     ${fitaSVG(E, orient, pior)}`;
@@ -885,13 +892,13 @@ function telaFunil() {
   if (pior) h += `<div class="fpanel-ins"><span class="fn-dot"></span><div><div class="fi-l">Onde está perdendo mais</div><div class="fi-v">${esc(pior.de)} → ${esc(pior.nome)} <span>${pctF(pior.taxa)} · meta ${pctF(pior.meta)}</span></div></div></div>`;
   else if (E.some(e => e.st === 'good')) h += `<div class="fpanel-ins ok">Todas as passagens com meta estão no verde.</div>`;
   if (falta.length) h += `<div class="fpanel-ins dim">Sem dado ainda: ${falta.map(e => esc(e.nome) + ' (' + esc(e.falta || 'sem dado') + ')').join(' · ')}</div>`;
-  if (S.periodo === 'hoje' && (tipo === 'pago' || tipo === 'organico')) h += `<div class="fpanel-ins dim">Anúncios e redes chegam com o boletim da manhã. Veja 7 dias ou Mês.</div>`;
+  if (perF === 'hoje' && (tipo === 'pago' || tipo === 'organico')) h += `<div class="fpanel-ins dim">Anúncios e redes chegam com o boletim da manhã. Veja 7 dias ou Mês.</div>`;
   if (tipo === 'pago' || tipo === 'organico') h += `<div class="fpanel-ins dim">Clientes: quem respondeu "Instagram" no cadastro, dividido entre anúncio e orgânico pela proporção de seguidores que cada um trouxe.</div>`;
   if (tipo === 'online') h += `<div class="fpanel-ins dim">Online = vendas com frete na Phibo. Pra separar WhatsApp e Direct, dá pra criar formas de pagamento por canal no Phibo.</div>`;
   h += `</div>`;
   h += `<div class="card"><div class="card-h"><div class="card-t">Números do período</div><div class="card-a">vs ${esc(J.nomeA)}</div></div>${tilesFunil(tipo, a, b)}</div>`;
   const rs = S.redeSel === 'ig' ? 'ig' : 'tt';
-  h += `<div class="sec-t">Redes · dia a dia</div><div class="seg" role="group" aria-label="Rede">${[['tt', 'TikTok'], ['ig', 'Instagram']].map(([k, n]) => `<button data-act="rede" data-v="${k}" aria-pressed="${rs === k}">${n}</button>`).join('')}</div>` + cardRede(rs);
+  h += `<div class="sec-t">Redes · dia a dia${J.custom ? ' · ' + esc(J.nome) : ''}</div><div class="seg" role="group" aria-label="Rede">${[['tt', 'TikTok'], ['ig', 'Instagram']].map(([k, n]) => `<button data-act="rede" data-v="${k}" aria-pressed="${rs === k}">${n}</button>`).join('')}</div>` + cardRede(rs, J.custom ? J : null);
   return h;
 }
 
@@ -923,8 +930,8 @@ function redeMes(R, org, ini, fim, fimTotal) {
   let melhor = null; rs.forEach(r => { if (r[R.views] != null && (!melhor || r[R.views] > melhor[R.views])) melhor = r; });
   return { temDado: rs.some(r => r[R.views] != null || r[R.extra] != null), viewsDia: views != null ? views / nDias : null, porCont: views != null && cont ? views / cont : null, cont, extraDia: ex.length ? ex.reduce((t, r) => t + r[R.extra], 0) / ex.length : null, segDia, melhor };
 }
-function graficoRede(R, org, fim, cls) {
-  const N = 30, dias = []; for (let i = N - 1; i >= 0; i--) dias.push(addDias(fim, -i));
+function graficoRede(R, org, fim, cls, N0) {
+  const N = N0 || 30, dias = []; for (let i = N - 1; i >= 0; i--) dias.push(addDias(fim, -i));
   const val = dias.map(d => { const r = org.find(x => x.data === d); return r && r[R.views] != null ? r[R.views] : null; });
   const ok = val.filter(v => v != null); if (!ok.length) return '';
   const media = ok.reduce((t, v) => t + v, 0) / ok.length, max = Math.max(...ok, media) || 1;
@@ -938,27 +945,28 @@ function graficoRede(R, org, fim, cls) {
   });
   const ym = base - (media / max) * (base - top);
   s += `<line class="rd-media" x1="0" x2="${W}" y1="${f1(ym)}" y2="${f1(ym)}"/><text class="rd-mt" x="${W - 2}" y="${f1(ym - 4)}" text-anchor="end">média ${nCompacto(Math.round(media))}</text>`;
-  [[0, 'start', 1], [10, 'middle'], [20, 'middle'], [29, 'end', W - 1]].forEach(([i, an, x]) => { s += `<text class="rd-x" x="${f1(x != null ? x : i * bw + bw / 2)}" y="${H - 4}" text-anchor="${an}">${ddmm(dias[i])}</text>`; });
+  [[0, 'start', 1], [Math.round((N - 1) / 3), 'middle'], [Math.round((N - 1) * 2 / 3), 'middle'], [N - 1, 'end', W - 1]].forEach(([i, an, x]) => { s += `<text class="rd-x" x="${f1(x != null ? x : i * bw + bw / 2)}" y="${H - 4}" text-anchor="${an}">${ddmm(dias[i])}</text>`; });
   return s + '</svg>';
 }
-function cardRede(k) {
+function cardRede(k, JC) {
   const R = REDES[k], org = (S.data && S.data.organico) || [], hoje = hojeISO();
   const comDado = org.filter(r => r.data <= hoje && (r[R.views] != null || r[R.extra] != null));
   if (!comDado.length) return '';
-  const ult = comDado[comDado.length - 1].data, ini = ult.slice(0, 8) + '01';
-  const pFim = addDias(ini, -1), pIni = pFim.slice(0, 8) + '01';
-  const a = redeMes(R, org, ini, ult, hoje), b = redeMes(R, org, pIni, pFim);
-  const mA = MES[+ult.slice(5, 7) - 1], mB = MES[+pFim.slice(5, 7) - 1];
-  const tot = org.filter(r => r[R.total] != null && r.data <= hoje).pop();
+  let ult = comDado[comDado.length - 1].data, ini = ult.slice(0, 8) + '01';
+  let pFim = addDias(ini, -1), pIni = pFim.slice(0, 8) + '01';
+  let mA = MES[+ult.slice(5, 7) - 1], mB = MES[+pFim.slice(5, 7) - 1], txtSub = null;
+  if (JC) { ini = JC.ini; ult = JC.fim < ult ? JC.fim : ult; pIni = JC.iniA; pFim = JC.fimA; mA = JC.nome; mB = 'os ' + JC.nomeA; txtSub = `${JC.nome}, por dia, comparado com os ${JC.nomeA}`; }
+  const a = redeMes(R, org, ini, ult, JC ? ult : hoje), b = redeMes(R, org, pIni, pFim);
+  const tot = org.filter(r => r[R.total] != null && r.data <= (JC ? ult : hoje)).pop();
   const fN = v => nCompacto(v == null ? null : Math.round(v));
   const fS = v => v == null ? '—' : OCULTO() ? '••' : (v >= 0 ? '+' : '−') + nf0.format(Math.abs(Math.round(v)));
   const tile = (n, v, w, fmt, sub) => {
     const dl = b.temDado && v != null && w ? v / w - 1 : null;
-    return `<div class="kt"><div class="kt-l">${esc(n)}</div><div class="kt-v num">${fmt(v)}</div><div class="kt-d">${dl != null && isFinite(dl) ? `<span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${pct(Math.abs(dl))}</span> vs ${mB.slice(0, 3)}` : esc(sub || '')}</div></div>`;
+    return `<div class="kt"><div class="kt-l">${esc(n)}</div><div class="kt-v num">${fmt(v)}</div><div class="kt-d">${dl != null && isFinite(dl) ? `<span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${pct(Math.abs(dl))}</span> vs ${JC ? 'antes' : mB.slice(0, 3)}` : esc(sub || '')}</div></div>`;
   };
   let h = `<div class="card rede rede-${k} fade-in"><div class="rede-h"><span class="rede-logo" aria-hidden="true">${R.sigla}</span><div class="rede-n"><div class="rede-t">${R.nome}</div><div class="rede-c">${R.conta}</div></div>
     <div class="rede-tot"><b class="num">${tot ? fN(tot[R.total]) : '—'}</b><span>${tot ? 'seguidores · ' + ddmm(tot.data) : 'seguidores'}</span></div></div>`;
-  h += `<div class="rede-sub">${cap(mA)} até ${ddmm(ult)}, por dia, comparado com ${mB}</div>`;
+  h += `<div class="rede-sub">${txtSub || `${cap(mA)} até ${ddmm(ult)}, por dia, comparado com ${mB}`}</div>`;
   h += `<div class="ktiles k4">
     ${tile('Views dos posts/dia', a.viewsDia, b.viewsDia, fN, 'pela data do post')}
     ${tile('Média por ' + R.contNome[0], a.porCont, b.porCont, fN, (a.cont || 0) + ' ' + R.contNome[a.cont === 1 ? 0 : 1])}
@@ -967,8 +975,9 @@ function cardRede(k) {
   </div>`;
   const dlV = a.viewsDia != null && b.viewsDia ? a.viewsDia / b.viewsDia - 1 : null;
   const dlE = a.extraDia != null && b.extraDia ? a.extraDia / b.extraDia - 1 : null;
-  if (dlV != null || a.melhor) h += `<div class="rd-ins ${dlV == null ? '' : dlV >= 0 ? 'bom' : 'ruim'}">${dlV != null ? `Views dos posts ${pct(Math.abs(dlV))} ${dlV >= 0 ? 'acima' : 'abaixo'} de ${mB} (os do fim do mês ainda estão somando).` : ''}${dlE != null ? ` ${R.extraNome} ${pct(Math.abs(dlE))} ${dlE >= 0 ? 'acima' : 'abaixo'}.` : ''}${a.melhor ? ` Melhor dia do mês: <b>${diaSem(a.melhor.data)} ${ddmm(a.melhor.data)}</b> com ${nf0.format(a.melhor[R.views])} views.` : ''}</div>`;
-  h += `<div class="rd-tit">Últimos 30 dias · visualizações</div>${graficoRede(R, org, ult, 'rd-' + k)}
+  if (dlV != null || a.melhor) h += `<div class="rd-ins ${dlV == null ? '' : dlV >= 0 ? 'bom' : 'ruim'}">${dlV != null ? `Views dos posts ${pct(Math.abs(dlV))} ${dlV >= 0 ? 'acima' : 'abaixo'} ${JC ? 'dos ' + JC.nomeA : 'de ' + mB}${JC ? '.' : ' (os do fim do mês ainda estão somando).'}` : ''}${dlE != null ? ` ${R.extraNome} ${pct(Math.abs(dlE))} ${dlE >= 0 ? 'acima' : 'abaixo'}.` : ''}${a.melhor ? ` Melhor dia ${JC ? 'do período' : 'do mês'}: <b>${diaSem(a.melhor.data)} ${ddmm(a.melhor.data)}</b> com ${nf0.format(a.melhor[R.views])} views.` : ''}</div>`;
+  const nG = JC ? Math.min(92, Math.max(7, Math.round((Date.parse(ult) - Date.parse(ini)) / 864e5) + 1)) : 30;
+  h += `<div class="rd-tit">${JC ? esc(JC.nome) : 'Últimos 30 dias'} · visualizações</div>${graficoRede(R, org, ult, 'rd-' + k, nG)}
     <div class="rd-leg"><span><i class="lg acima"></i>acima da média</span><span><i class="lg abaixo"></i>abaixo</span><span><i class="lg vazio"></i>sem post</span></div>`;
   const ult14 = []; for (let i = 0; i < 14; i++) ult14.push(addDias(ult, -i));
   const rs = ult14.map(d => org.find(r => r.data === d) || { data: d });
@@ -1243,9 +1252,15 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('[data-tab],[data-per],[data-act],#btnSync,#btnOlho'); if (!t) return;
   if (t.id === 'btnOlho') { S.oculto = !S.oculto; ls.set('belor_oculto', S.oculto); S._mesmaTela = true; render(); toast(S.oculto ? 'Valores escondidos' : 'Valores à mostra'); return; }
   if (t.dataset.tab) { S.tab = t.dataset.tab; ls.set('belor_tab', S.tab); window.scrollTo(0, 0); render(); return; }
-  if (t.dataset.per) { S.periodo = t.dataset.per; ls.set('belor_periodo', S.periodo); S._mesmaTela = true; render(); return; }
+  if (t.dataset.per) { S.periodo = t.dataset.per; ls.set('belor_periodo', S.periodo); S.funilCustom = false; ls.set('belor_fcustom', false); S._mesmaTela = true; render(); return; }
   if (t.id === 'btnSync') { await buscar(S.pin); S._mesmaTela = true; render(); toast(S.erro ? 'Não deu pra atualizar agora' : 'Atualizado'); return; }
   const act = t.dataset.act;
+  if (act === 'fCustom') { S.funilCustom = true; ls.set('belor_fcustom', true); S._mesmaTela = true; render(); return; }
+  if (act === 'fAplicar') {
+    const de = ($('#fDe') || {}).value, ate = ($('#fAte') || {}).value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(de || '') || !/^\d{4}-\d{2}-\d{2}$/.test(ate || '')) { toast('Escolha as duas datas'); return; }
+    S.fDe = de <= ate ? de : ate; S.fAte = de <= ate ? ate : de; ls.set('belor_fde', S.fDe); ls.set('belor_fate', S.fAte); S._mesmaTela = true; render(); return;
+  }
   if (act === 'cliPer') { S.cliPer = t.dataset.v; ls.set('belor_cliper', S.cliPer); S._mesmaTela = true; render(); return; }
   if (act === 'cliAplicar') {
     const de = ($('#cliDe') || {}).value, ate = ($('#cliAte') || {}).value;
