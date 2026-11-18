@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.5.4';
+const VERSAO = '1.5.5';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -106,7 +106,7 @@ const durTxt = m => m == null ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)
 function normalizar(j) {
   const linhas = (j.vendas || j.linhas || []).map(r => {
     const o = { data: String(r.data).slice(0, 10) };
-    for (const k of ['faturamento','vendas','pecas','ticket','pa','sem_cad_vendas','sem_cad_valor','descontos','pix','dinheiro','credito','debito','outras_formas','mes_faturamento','mes_vendas','online_vendas','online_valor','entradas']) o[k] = num(r[k]);
+    for (const k of ['faturamento','vendas','pecas','ticket','pa','sem_cad_vendas','sem_cad_valor','descontos','pix','dinheiro','credito','debito','outras_formas','mes_faturamento','mes_vendas','online_vendas','online_valor','entradas','volta_vendas','volta_valor','volta_clientes']) o[k] = num(r[k]);
     o.detalhe = r.detalhe === 'completo';
     o.vend = {};
     if (r.vend && typeof r.vend === 'object') for (const nome in r.vend) { const v = num(r.vend[nome]); if (v != null) o.vend[nome] = v; }
@@ -490,7 +490,8 @@ function resumoCli(ini, fim) {
   if (novos > comOrig) o['Sem origem'] = novos - comOrig;
   const det = (S.data.vendas || []).filter(r => r.data >= ini && r.data <= fim && r.detalhe && r.vendas != null && r.sem_cad_vendas != null);
   const vendas = sum(det, r => r.vendas), sem = sum(det, r => r.sem_cad_vendas);
-  return { cli, novos, o, vendas, sem, pc: vendas ? (vendas - sem) / vendas : null, diasDet: det.length };
+  const vr = (S.data.vendas || []).filter(r => r.data >= ini && r.data <= fim), vv = vr.filter(r => r.volta_valor != null);
+  return { cli, novos, o, vendas, sem, pc: vendas ? (vendas - sem) / vendas : null, diasDet: det.length, voltaDias: vv.length, voltaValor: sum(vv, r => r.volta_valor), voltaVendas: sum(vv, r => r.volta_vendas), fat: sum(vv, r => r.faturamento) };
 }
 function cardCliPeriodo() {
   const hoje = hojeISO(), J = janelaCli(hoje), primeiro = ((S.data.clientes || [])[0] || {}).data;
@@ -505,7 +506,8 @@ function cardCliPeriodo() {
     <div class="hero-v num">${qtd(a.novos)}<small> ${a.novos === 1 ? 'cadastro' : 'cadastros'}</small></div>
     <div class="hero-s"><b>${dec1(a.novos / J.n)}</b> por dia${dl != null && isFinite(dl) ? ` · <span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${pct(Math.abs(dl))}</span> vs ${esc(nomeB)} (${qtd(b.novos)})` : ''}</div>
     <div class="cli-mini"><div><span>Vendas com cadastro</span><b class="num">${a.pc != null ? pct(a.pc) : '—'}</b><i>${a.vendas ? qtd(a.vendas - a.sem) + ' de ' + qtd(a.vendas) + ' vendas' + (a.diasDet < sum(((S.data.vendas || []).filter(r => r.data >= J.ini && r.data <= J.fim && r.vendas)), () => 1) ? ' (dias com detalhe)' : '') : 'sem detalhe'}</i></div>
-      <div><span>Sem cadastro</span><b class="num">${a.vendas ? qtd(a.sem) : '—'}</b><i>clientes que não dá pra chamar de volta</i></div></div>`;
+      <div><span>Sem cadastro</span><b class="num">${a.vendas ? qtd(a.sem) : '—'}</b><i>clientes que não dá pra chamar de volta</i></div>
+      ${a.voltaDias ? `<div class="cli-volta"><span>Voltaram a comprar</span><b class="num">${brl0(a.voltaValor)}</b><i>${qtd(a.voltaVendas)} ${a.voltaVendas === 1 ? 'compra' : 'compras'} de quem já era cliente${a.fat ? ' · ' + pct(a.voltaValor / a.fat) + ' do faturamento' : ''}${b.voltaDias && b.voltaValor ? ` · <span class="${a.voltaValor >= b.voltaValor ? 'up' : 'down'}">${a.voltaValor >= b.voltaValor ? '▲' : '▼'} ${pct(Math.abs(a.voltaValor / b.voltaValor - 1))}</span>` : ''}</i></div>` : ''}</div>`;
   if (primeiro && J.ini < primeiro) h += `<div class="hint">Os cadastros começam em ${ddmm(primeiro)}: antes disso não há dado.</div>`;
   h += `</div>`;
   // de onde vieram: barras com variação contra o período anterior
@@ -570,6 +572,13 @@ function telaClientes() {
     h += `<div class="card"><div class="card-h"><div class="card-t">Clientes que voltaram a comprar</div><div class="card-a">${MES[m - 1].toLowerCase()}</div></div>
       <div class="hero-v num" style="font-size:44px">${qtd(snap.voltaram)}<small> ${snap.voltaram === 1 ? 'cliente' : 'clientes'}</small></div>
       <div class="hero-s">de <b>${qtd(snap.compraram)}</b> que compraram no mês${pv != null ? ` · <b>${pct(pv)}</b>` : ''}${dif ? ` · <span class="${dif > 0 ? 'up' : 'down'}">${dif > 0 ? '▲ +' : '▼ '}${qtd(dif)}</span> desde ${ddmm(ant.data)}` : ''}</div>
+      ${(() => {
+        const vm = (S.data.vendas || []).filter(r => r.data.slice(0, 7) === snap.data.slice(0, 7) && r.volta_valor != null);
+        if (!vm.length) return '';
+        const val = sum(vm, r => r.volta_valor), vend = sum(vm, r => r.volta_vendas), fat = sum((S.data.vendas || []).filter(r => r.data.slice(0, 7) === snap.data.slice(0, 7)), r => r.faturamento);
+        return `<div class="cli-mini"><div><span>Gastaram no mês</span><b class="num">${brl0(val)}</b><i>${qtd(vend)} ${vend === 1 ? 'compra' : 'compras'}${fat ? ' · ' + pct(val / fat) + ' do faturamento' : ''}</i></div>
+          <div><span>Por cliente</span><b class="num">${snap.voltaram ? brl0(val / snap.voltaram) : '—'}</b><i>média de quem voltou</i></div></div>`;
+      })()}
       ${serie.length > 1 ? `<div class="sparkbox">${spark(serie)}</div>` : ''}
       <div class="hint">Voltou = cliente cadastrado que comprou de novo em outro dia. Base total: ${snap.base != null ? qtd(snap.base) : '—'} clientes cadastrados.</div></div>`;
   }

@@ -428,3 +428,5 @@ details.tipbox .tb b{color:var(--text)}
 .co-d.up{color:var(--good-ink)}.co-d.down{color:var(--bad-ink)}
 .cli-svg{width:100%;height:auto;display:block;margin-top:4px}
 .cli-num{font-size:9px;font-weight:700;fill:var(--text-2)}
+.cli-volta{grid-column:1/-1;background:var(--good-soft)!important;border-color:transparent!important}
+.cli-volta b{font-size:20px}
