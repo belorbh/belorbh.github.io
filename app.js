@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.5.5';
+const VERSAO = '1.5.6';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -103,6 +103,7 @@ function minutosDesde(isoTs) {
 const durTxt = m => m == null ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
 
 /* ---------------- dados ---------------- */
+const BIO_COLS = ['ig_visitas', 'ig_whats', 'ig_vip', 'ig_site', 'ig_loja', 'tt_visitas', 'tt_whats', 'tt_vip', 'tt_site', 'tt_loja'];
 function normalizar(j) {
   const linhas = (j.vendas || j.linhas || []).map(r => {
     const o = { data: String(r.data).slice(0, 10) };
@@ -127,6 +128,7 @@ function normalizar(j) {
         ltv: num(r.ltv), ltvCli: num(r.ltv_clientes), ltvValor: num(r.ltv_valor), ltvVendas: num(r.ltv_vendas), ltvTicketSem: num(r.ltv_ticket_sem), ltvRecompra: num(r.ltv_recompra), ltvTop10: num(r.ltv_top10) };
     }).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.data)).sort((a, b) => a.data < b.data ? -1 : 1),
     organico: (j.organico || []).map(r => ({ data: String(r.data).slice(0, 10), igViews: num(r.ig_views), igInter: num(r.ig_interacoes), igCont: num(r.ig_conteudos), igStories: num(r.ig_stories), igAlcance: num(r.ig_alcance), igGanhos: num(r.ig_ganhos), igPerdidos: num(r.ig_perdidos), igTotal: num(r.ig_total), ttViews: num(r.tt_views), ttInter: num(r.tt_interacoes), ttVideos: num(r.tt_videos), ttPerfil: num(r.tt_perfil), ttTotal: num(r.tt_total) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.data)).sort((a, b) => a.data < b.data ? -1 : 1),
+    bio: (j.bio || []).map(r => { const o = { data: String(r.data).slice(0, 10) }; for (const k of BIO_COLS) o[k] = num(r[k]); return o; }).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.data)),
     push: j.push || null,
     diagnostico: j.diagnostico || null,
     fatos: (j.textos && j.textos.fatos) || {},
@@ -908,7 +910,27 @@ function telaFunil() {
   h += `<div class="card"><div class="card-h"><div class="card-t">Números do período</div><div class="card-a">vs ${esc(J.nomeA)}</div></div>${tilesFunil(tipo, a, b)}</div>`;
   const rs = S.redeSel === 'ig' ? 'ig' : 'tt';
   h += `<div class="sec-t">Redes · dia a dia${J.custom ? ' · ' + esc(J.nome) : ''}</div><div class="seg" role="group" aria-label="Rede">${[['tt', 'TikTok'], ['ig', 'Instagram']].map(([k, n]) => `<button data-act="rede" data-v="${k}" aria-pressed="${rs === k}">${n}</button>`).join('')}</div>` + cardRede(rs, J.custom ? J : null);
+  h += cardBio(J);
   return h;
+}
+
+/* ---------------- link da bio (belor-bh.github.io): visitas e cliques, Instagram x TikTok ---------------- */
+function somaBio(ini, fim) {
+  const t = {}; BIO_COLS.forEach(k => t[k] = 0); let tem = false;
+  ((S.data && S.data.bio) || []).forEach(r => { if (r.data >= ini && r.data <= fim) { tem = true; BIO_COLS.forEach(k => t[k] += r[k] || 0); } });
+  return tem ? t : null;
+}
+function cardBio(J) {
+  const a = somaBio(J.ini, J.fim), b = somaBio(J.iniA, J.fimA);
+  let h = `<div class="sec-t">Link da bio · ${esc(J.nome)}</div>`;
+  if (!a) return h + `<div class="card"><div class="hint">Ainda sem visitas nesse período. A contagem do link da bio começou em 19/11.</div></div>`;
+  const tile = (p, nome) => {
+    const vis = a[p + '_visitas'], wa = a[p + '_whats'], taxa = vis ? wa / vis : null, ant = b ? b[p + '_whats'] : null;
+    return `<div class="tile"><div class="tile-l">${nome} · WhatsApp</div><div class="tile-v num">${qtd(wa)}<small> de ${qtd(vis)} visitas</small></div>
+      <div class="tile-d">${taxa != null ? pct(taxa) + ' clicaram' : '—'}${ant != null ? ' · antes ' + qtd(ant) : ''}</div>
+      <div class="tile-d">VIP ${qtd(a[p + '_vip'])} · Site ${qtd(a[p + '_site'])} · Loja ${qtd(a[p + '_loja'])}</div></div>`;
+  };
+  return h + `<div class="tiles">${tile('ig', 'Instagram')}${tile('tt', 'TikTok')}</div>`;
 }
 
 /* ---------------- redes: TikTok e Instagram (mês a mês e dia a dia) ---------------- */
