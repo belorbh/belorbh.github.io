@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.7.0';
+const VERSAO = '1.7.1';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -1296,12 +1296,12 @@ const DRE_PEND_NOV = [
   ['meta', 'Meta de novembro: confirmar qual é a oficial (R$ 150 mil da escada, cerca de R$ 50 mil no Phibo ou cerca de R$ 68 mil no painel da Belor).']
 ];
 const dreL = (v, o, e, nota) => ({ v, o, e: e || 'ok', nota: nota || '' });
-const dreFx = (id, n, v, o, e, nota) => Object.assign({ id, n }, dreL(v, o, e, nota));
+const dreFx = (id, n, v, o, e, nota) => Object.assign({ id, n, rep: ['sal', 'alu', 'agua', 'cont'].includes(id) }, dreL(v, o, e, nota));
 const dreP = lista => lista.map(([id, t]) => ({ id, t, f: false }));
 function dreSeed() {
   const out = {};
   out['2026-10'] = {
-    mes: '2026-10', meta: 100000, ate: '', aviso: '', padrao: null,
+    mes: '2026-10', meta: 100000, ate: '', aviso: '', padrao: null, auto: false,
     L: { tabela: dreL(43729.86, 'phibo'), descontos: dreL(3790.12, 'phibo'), frete: dreL(121.39, 'phibo'), cmv: dreL(16511.37, 'phibo'), comissao: dreL(440.63, 'phibo'), taxas: dreL(330, 'est', 'est', 'Estimado: o Phibo não traz'), imposto: dreL(164.10, 'marcelo'), juros: dreL(500, 'marcelo') },
     fixas: [dreFx('sal', 'Salários', 4800, 'marcelo'), dreFx('alu', 'Aluguel', 3127, 'marcelo'), dreFx('anu', 'Anúncios Meta', 1524.15, 'meta', 'ok', 'Campanha BH'), dreFx('agua', 'Água e luz', 340.84, 'marcelo'), dreFx('cont', 'Contador, Phibo e Nuvemshop', 613, 'marcelo', 'ok', 'R$ 300 contador (3 primeiros meses) + R$ 149 Phibo + R$ 164 Nuvemshop'), dreFx('copa', 'Comida, aniversário e extensão', 1064.89, 'phibo', 'ok', 'Grupo de despesas do Phibo')],
     op: { vendas: 242, pecas: 515 },
@@ -1325,11 +1325,45 @@ function dreSeed() {
 }
 
 /* ---- dados: seed + servidor + o que ainda não subiu ---- */
+const dreAutoOn = m => m.auto === true || (m.auto == null && m.mes >= '2026-11');
+function dreAuto(m) {
+  if (!m || !dreAutoOn(m) || !S.data) return m;
+  const rows = (S.data.vendas || []).filter(r => r.data.slice(0, 7) === m.mes && r.faturamento != null);
+  if (!rows.length) return m;
+  const set = (k, v, o, e, nota) => { const L = m.L[k]; if (L && !L.man) Object.assign(L, { v: r2d(v), o, e: e || 'ok', nota: nota || '' }); };
+  const fat = sum(rows, r => r.faturamento), des = sum(rows, r => r.descontos), tab = fat + des;
+  const base = m.L.tabela.v > 0 && m.L.cmv.v > 0 ? m.L.cmv.v / m.L.tabela.v : null;
+  if (m.cmvPct == null && base != null) m.cmvPct = base;
+  m.auto = true;
+  set('tabela', tab, 'phibo', 'ok', 'Soma das vendas do dia a dia · atualiza sozinho');
+  set('descontos', des, 'phibo', 'ok', 'Atualiza sozinho');
+  if (m.cmvPct != null) set('cmv', tab * m.cmvPct, 'est', 'est', 'Estimado: mesma proporção do custo já lido no Phibo (' + pct(m.cmvPct) + ' da tabela)');
+  const dy = sum(rows, r => (r.vend || {})['Dyeniffer']);
+  if (dy > 0) set('comissao', dy * 0.03, 'calc', 'ok', '3% das vendas da Dyeniffer · atualiza sozinho');
+  const cart = sum(rows, r => r.credito) + sum(rows, r => r.debito);
+  if (cart > 0) set('taxas', cart * 0.029, 'est', 'est', '2,9% do cartão · estimado');
+  const vd = sum(rows, r => r.vendas), pc = sum(rows, r => r.pecas);
+  if (!m.opMan) { if (vd > 0) m.op.vendas = vd; if (pc > 0) m.op.pecas = pc; }
+  const sc = sum(rows, r => r.sem_cad_vendas); if (vd > 0 && rows.some(r => r.sem_cad_vendas != null)) m.padrao = sc;
+  const pg = [['Pix', 'pix'], ['Crédito', 'credito'], ['Débito', 'debito'], ['Dinheiro', 'dinheiro']].map(([n, k]) => ({ n, v: r2d(sum(rows, r => r[k])) })).filter(x => x.v > 0);
+  if (pg.length) m.pag = pg;
+  const nomes = {}; rows.forEach(r => { for (const n in (r.vend || {})) nomes[n] = (nomes[n] || 0) + r.vend[n]; });
+  const vs = Object.keys(nomes).map(n => { const o = (m.vend || []).find(x => x.n === n) || {}; return { n, v: r2d(nomes[n]), d: o.d || 0, pa: o.pa || 0 }; }).sort((a, b) => b.v - a.v);
+  if (vs.length) m.vend = vs;
+  const ate = rows.map(r => r.data).sort().pop(); m.ate = ate;
+  const fim = addMesISO(m.mes, 1) + '-01'; const ultimo = addDias(fim, -1);
+  if (ate >= ultimo) m.ate = '';
+  const an = (S.data.anuncios || []).filter(a => a.data.slice(0, 7) === m.mes && a.gasto != null);
+  const fa = m.fixas.find(f => f.id === 'anu');
+  if (fa && !fa.man && an.length) Object.assign(fa, { v: r2d(sum(an, a => a.gasto)), o: 'meta', e: 'ok', nota: 'Painel de anúncios · atualiza sozinho' });
+  return m;
+}
 function dreStore() {
   const out = dreSeed();
   ((S.data && S.data.dre) || []).forEach(r => { try { const m = JSON.parse(r.json); if (m && /^\d{4}-\d{2}$/.test(m.mes)) out[m.mes] = m; } catch (e) {} });
   const pend = ls.get('belor_dre_pend', {});
   for (const k in pend) out[k] = pend[k];
+  for (const k in out) dreAuto(out[k]);
   return out;
 }
 const dreMesesLista = st => Object.keys(st).sort();
@@ -1558,17 +1592,18 @@ function dreSheetHtml(st, m) {
   const fmt = v => v == null ? '' : String(v).replace('.', ',');
   const origSel = cur => `<div class="field"><label>Origem</label><div class="dre-opts">${Object.keys(DRE_ORIG).map(k => `<button type="button" data-dre="pick" data-g="o" data-v="${k}" aria-pressed="${cur === k}">${DRE_ORIG[k]}</button>`).join('')}</div></div>`;
   const stSel = cur => `<div class="field"><label>Situação</label><div class="seg"><button type="button" data-dre="pick" data-g="e" data-v="ok" aria-pressed="${cur === 'ok'}">Confirmado</button><button type="button" data-dre="pick" data-g="e" data-v="est" aria-pressed="${cur === 'est'}">Estimado</button><button type="button" data-dre="pick" data-g="e" data-v="falta" aria-pressed="${cur === 'falta'}">Falta informar</button></div></div>`;
+  const repSel = cur => `<div class="field"><label>Repete todo mês?</label><div class="seg"><button type="button" data-dre="pick" data-g="r" data-v="sim" aria-pressed="${cur === 'sim'}">Sim, todo mês</button><button type="button" data-dre="pick" data-g="r" data-v="nao" aria-pressed="${cur === 'nao'}">Só este mês</button></div></div>`;
   let t = '', body = '', btn = 'Salvar';
   const P = S.drePick || {};
   if (sh.tipo === 'linha' || sh.tipo === 'fixa') {
     const L = sh.tipo === 'linha' ? m.L[sh.k] : m.fixas.find(f => f.id === sh.id); if (!L) return '';
-    P.o = P.o || L.o; P.e = P.e || L.e; S.drePick = P;
+    P.o = P.o || L.o; P.e = P.e || L.e; if (sh.tipo === 'fixa') P.r = P.r || (L.rep ? 'sim' : 'nao'); S.drePick = P;
     t = sh.tipo === 'linha' ? ({ tabela: 'Vendas a preço de tabela', descontos: 'Descontos dados', frete: 'Frete cobrado', cmv: 'CMV (custo das peças)', comissao: 'Comissão da Dyeniffer', taxas: 'Taxas de maquininha', imposto: 'Imposto', juros: 'Juros do empréstimo' }[sh.k]) : 'Despesa fixa';
-    body = (sh.tipo === 'fixa' ? `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" value="${esc(L.n)}" maxlength="40"></div>` : '') + inp('dV', 'Valor do mês (R$)', fmt(L.v)) + origSel(P.o) + stSel(P.e) + `<div class="field"><label for="dNt">Observação (opcional)</label><input class="input" id="dNt" value="${esc(L.nota || '')}" maxlength="90"></div>`
-      + (sh.tipo === 'fixa' ? `<button class="btn ghost bad" data-dre="rmfixa" data-id="${esc(sh.id)}">${S.dreRm === sh.id ? 'Toque de novo para remover' : 'Remover esta despesa'}</button>` : '');
+    body = (sh.tipo === 'fixa' ? `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" value="${esc(L.n)}" maxlength="40"></div>` : '') + inp('dV', 'Valor do mês (R$)', fmt(L.v)) + (sh.tipo === 'fixa' ? repSel(P.r) : '') + origSel(P.o) + stSel(P.e) + `<div class="field"><label for="dNt">Observação (opcional)</label><input class="input" id="dNt" value="${esc(L.nota || '')}" maxlength="90"></div>`
+      + (L.man ? `<button class="btn ghost" data-dre="voltaauto" data-k="${sh.tipo === 'fixa' ? 'f:' + esc(sh.id) : sh.k}">Voltar a atualizar sozinho</button>` : '') + (sh.tipo === 'fixa' ? `<button class="btn ghost bad" data-dre="rmfixa" data-id="${esc(sh.id)}">${S.dreRm === sh.id ? 'Toque de novo para remover' : 'Remover esta despesa'}</button>` : '');
   } else if (sh.tipo === 'addfixa') {
-    P.o = P.o || 'marcelo'; P.e = P.e || 'ok'; S.drePick = P; t = 'Nova despesa fixa';
-    body = `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" maxlength="40" placeholder="Ex.: Internet"></div>` + inp('dV', 'Valor do mês (R$)', '') + origSel(P.o) + stSel(P.e);
+    P.o = P.o || 'marcelo'; P.e = P.e || 'ok'; P.r = P.r || 'nao'; S.drePick = P; t = 'Nova despesa';
+    body = `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" maxlength="40" placeholder="Ex.: Internet"></div>` + inp('dV', 'Valor do mês (R$)', '') + repSel(P.r) + origSel(P.o) + stSel(P.e);
   } else if (sh.tipo === 'phibo') {
     t = 'Números do Phibo';
     body = `<div class="hint">Digite ou cole os totais do mês que estão no Phibo. Tudo recalcula na hora.</div><div class="field"><label for="dAte">Vendas até o dia (deixe vazio se o mês fechou)</label><input class="input" type="date" id="dAte" value="${esc(m.ate || '')}"></div>`
@@ -1593,6 +1628,17 @@ function dreSheetHtml(st, m) {
   return `<div class="dre-bg" data-dre="fechar"></div><div class="dre-sheet" role="dialog" aria-label="${esc(t)}"><div class="dre-sh-h"><b>${esc(t)}</b><button data-dre="fechar" aria-label="Fechar">✕</button></div><div class="dre-sh-b">${body}</div><div class="dre-sh-f"><button class="btn" data-dre="salvar">${btn}</button></div></div>`;
 }
 
+/* ---- despesas ---- */
+function dreDespesas(m, c) {
+  const fx = m.fixas.slice().sort((a, b) => (b.v || 0) - (a.v || 0));
+  const rows = fx.map(f => `<div class="dsp"><button class="dsp-b" data-dre="editfixa" data-id="${esc(f.id)}"><div class="nm"><b>${esc(f.n)}</b><div class="tg">${dreTag(f.o)}${dreSt(f.e, f.o)}${f.rep ? '<span class="dre-st rp">Todo mês</span>' : ''}</div>${f.nota ? `<div class="nt">${esc(f.nota)}</div>` : ''}</div><span class="vl">${brl(f.v || 0)}</span></button><button class="dsp-x" data-dre="rmfixa" data-id="${esc(f.id)}" aria-label="Remover ${esc(f.n)}">${S.dreRm === f.id ? 'Remover?' : '✕'}</button></div>`).join('');
+  return `<div class="card"><div class="card-h"><div class="card-t">Despesas de ${dreNomeMes(m.mes)}</div></div>
+    <div class="dre-mini"><div><span>Total das despesas</span><b>${brl(c.fixas)}</b></div><div><span>Comissão, taxas e imposto</span><b>${brl(c.com + c.tx + c.imp)}</b></div><div><span>Sobrou no mês</span><b>${brl(c.op)}</b></div></div>
+    <button class="btn dsp-add" data-dre="addfixa">＋ Adicionar despesa</button>
+    ${rows || '<div class="hint">Nenhuma despesa lançada neste mês.</div>'}
+    <div class="hint mt8">Toque numa despesa para editar o valor. O ✕ remove (toque duas vezes). Em "Todo mês", a despesa já vem copiada quando você abrir o mês seguinte. O DRE recalcula na hora.</div></div>`;
+}
+
 /* ---- tela ---- */
 function telaDRE() {
   const st = dreStore(), ms = dreMesesLista(st);
@@ -1600,10 +1646,15 @@ function telaDRE() {
   const m = st[S.dreMes], c = dreCalc(m);
   setTimeout(dreSyncPendentes, 300);
   const ed = m.editado ? new Date(m.editado) : null;
-  let h = `<div class="dre-meses"><div class="seg dre-seg">${ms.map(k => `<button data-dre="mes" data-v="${k}" aria-pressed="${k === S.dreMes}">${dreNomeMes(k)}</button>`).join('')}</div><button class="dre-novo" data-dre="sheet" data-v="novomes">＋ Novo mês</button></div>`;
+  S.dreAba = S.dreAba || ls.get('belor_dreaba', 'dre');
+  const abas = `<div class="seg dre-abas"><button data-dre="aba" data-v="dre" aria-pressed="${S.dreAba !== 'desp'}">DRE</button><button data-dre="aba" data-v="desp" aria-pressed="${S.dreAba === 'desp'}">Despesas</button></div>`;
+  let h = abas + `<div class="dre-meses"><div class="seg dre-seg">${ms.map(k => `<button data-dre="mes" data-v="${k}" aria-pressed="${k === S.dreMes}">${dreNomeMes(k)}</button>`).join('')}</div><button class="dre-novo" data-dre="sheet" data-v="novomes">＋ Novo mês</button></div>`;
   h += `<div class="dre-edit">${ed ? 'Última edição: ' + ddmm(ed.toISOString().slice(0, 10)) + ' às ' + horaDe(ed.toISOString()) : 'Ainda sem edições: valores iniciais.'}${m.ate || m.aviso ? ' · <button class="dre-lnk" data-dre="sheet" data-v="aviso">editar aviso</button>' : ''}</div>`;
-  if (m.ate && m.aviso) h += `<div class="alert warn">${IC.warn}<div>${esc(m.aviso)}</div></div>`;
-  else if (m.aviso) h += `<div class="alert warn">${IC.warn}<div>${esc(m.aviso)}</div></div>`;
+  const au = dreAutoOn(m);
+  h += `<button class="dre-auto ${au ? 'on' : ''}" data-dre="autotog" aria-pressed="${au}"><i></i><span><b>${au ? 'Atualiza sozinho' : 'Automático desligado'}</b><em>${au ? 'Vendas, descontos, comissão e anúncios entram assim que a loja vende. Despesas lançadas somam na hora.' : 'Toque para o DRE puxar as vendas do mês sozinho.'}</em></span></button>`;
+  const avisoTxt = au && m.ate ? `${dreNomeMes(m.mes)} ainda não fechou. As vendas vão do dia 1 até ${ddmm(m.ate)} e se atualizam sozinhas. Itens marcados como Estimado serão trocados pelos valores reais no fechamento.` : m.aviso;
+  if (S.dreAba === 'desp') { h += dreDespesas(m, c) + dreSheetHtml(st, m); return `<div class="dre">${h}</div>`; }
+  if (avisoTxt) h += `<div class="alert warn">${IC.warn}<div>${esc(avisoTxt)}</div></div>`;
   h += dreResumo(m, c) + dreVendas(m, c) + dreCem(m, c) + dreMetaCard(m, c) + dreCascata(m, c) + dreCategorias(m) + drePagto(m) + dreVendedores(m) + dreTabela(m, c) + dreEvolucao(st, m.mes) + drePendencias(m) + dreAlertasCard(st, m, c) + dreComoEsta(m, c);
   h += dreSheetHtml(st, m);
   return `<div class="dre">${h}</div>`;
@@ -1624,6 +1675,9 @@ async function dreAgir(t) {
   if (a === 'edit') { S.dreSheet = { tipo: 'linha', k: t.dataset.k }; S.drePick = null; return re(); }
   if (a === 'editfixa') { S.dreSheet = { tipo: 'fixa', id: t.dataset.id }; S.drePick = null; S.dreRm = null; return re(); }
   if (a === 'addfixa') { S.dreSheet = { tipo: 'addfixa' }; S.drePick = null; return re(); }
+  if (a === 'aba') { S.dreAba = t.dataset.v; ls.set('belor_dreaba', S.dreAba); window.scrollTo(0, 0); return re(); }
+  if (a === 'autotog') { m.auto = !dreAutoOn(m); if (m.auto) { m.opMan = false; Object.values(m.L).forEach(L => { delete L.man; }); m.fixas.forEach(f => { delete f.man; }); } await dreSalvar(m, true); toast(m.auto ? 'Atualiza sozinho com as vendas' : 'Automático desligado neste mês'); return re(); }
+  if (a === 'voltaauto') { const k = t.dataset.k; if (k.startsWith('f:')) { const f = m.fixas.find(x => x.id === k.slice(2)); if (f) delete f.man; } else if (m.L[k]) delete m.L[k].man; S.dreSheet = null; S.drePick = null; await dreSalvar(m, true); return re(); }
   if (a === 'pendadd') { S.dreSheet = { tipo: 'pend', i: null }; return re(); }
   if (a === 'pendedit') { S.dreSheet = { tipo: 'pend', i: +t.dataset.i }; S.dreRm = null; return re(); }
   if (a === 'pendtoggle') { const p = m.pend[+t.dataset.i]; if (p) { p.f = !p.f; await dreSalvar(m, true); } return re(); }
@@ -1636,13 +1690,14 @@ async function dreAgir(t) {
   if (a === 'pendrm') { if (S.dreRm === 'p' + t.dataset.i) { m.pend.splice(+t.dataset.i, 1); S.dreSheet = null; S.dreRm = null; await dreSalvar(m); return re(); } S.dreRm = 'p' + t.dataset.i; return re(); }
   if (a === 'salvar') {
     const sh = S.dreSheet; if (!sh) return; const P = S.drePick || {}; const val = id => dreLer(id); const txt = id => (document.getElementById(id) || {}).value || '';
-    if (sh.tipo === 'linha') { const L = m.L[sh.k], v = val('dV'); if (v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim() }); }
-    else if (sh.tipo === 'fixa') { const L = m.fixas.find(f => f.id === sh.id), v = val('dV'); if (!L || v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { n: txt('dN').trim() || L.n, v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim() }); }
-    else if (sh.tipo === 'addfixa') { const v = val('dV'), n = txt('dN').trim(); if (!n || v == null || v < 0) return toast('Preencha o nome e o valor'); m.fixas.push({ id: 'x' + Date.now().toString(36), n, v: r2d(v), o: P.o || 'marcelo', e: P.e || 'ok', nota: '' }); }
+    if (sh.tipo === 'linha') { const L = m.L[sh.k], v = val('dV'); if (v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim(), man: true }); }
+    else if (sh.tipo === 'fixa') { const L = m.fixas.find(f => f.id === sh.id), v = val('dV'); if (!L || v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { n: txt('dN').trim() || L.n, v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim(), rep: (P.r || (L.rep ? 'sim' : 'nao')) === 'sim' }); if (L.id === 'anu') L.man = true; }
+    else if (sh.tipo === 'addfixa') { const v = val('dV'), n = txt('dN').trim(); if (!n || v == null || v < 0) return toast('Preencha o nome e o valor'); m.fixas.push({ id: 'x' + Date.now().toString(36), n, v: r2d(v), o: P.o || 'marcelo', e: P.e || 'ok', nota: '', rep: P.r === 'sim' }); }
     else if (sh.tipo === 'phibo') {
       const g = (id, f) => { const v = val(id); return v == null ? f : r2d(v); };
       m.op.vendas = g('pVen', m.op.vendas); m.op.pecas = g('pPec', m.op.pecas); m.padrao = val('pPad');
-      [['pTab', 'tabela'], ['pDes', 'descontos'], ['pFre', 'frete'], ['pCmv', 'cmv'], ['pCom', 'comissao']].forEach(([id, k]) => { const v = val(id); if (v != null) Object.assign(m.L[k], { v: r2d(v), o: 'phibo', e: 'ok' }); });
+      [['pTab', 'tabela'], ['pDes', 'descontos'], ['pFre', 'frete'], ['pCmv', 'cmv'], ['pCom', 'comissao']].forEach(([id, k]) => { const v = val(id); if (v != null) Object.assign(m.L[k], { v: r2d(v), o: 'phibo', e: 'ok', man: true }); });
+      m.opMan = true;
       m.ate = txt('dAte') || '';
     }
     else if (sh.tipo === 'meta') { const v = val('dV'); if (!(v > 0)) return toast('Digite a meta'); m.meta = v; }
@@ -1651,7 +1706,7 @@ async function dreAgir(t) {
       const novo = txt('dMes'); if (!/^\d{4}-\d{2}$/.test(novo)) return toast('Escolha o mês'); if (st[novo]) { S.dreMes = novo; S.dreSheet = null; return re(); }
       const ant = dreMesesLista(st).filter(k => k < novo).pop() || dreMesesLista(st).pop(), b = st[ant];
       const zero = () => dreL(0, 'est', 'falta');
-      const nm = { mes: novo, meta: DRE_META_ESCADA[novo] || b.meta, ate: '', aviso: '', padrao: null, L: { tabela: zero(), descontos: zero(), frete: zero(), cmv: zero(), comissao: zero(), taxas: zero(), imposto: zero(), juros: Object.assign({}, b.L.juros, { nota: '' }) }, fixas: b.fixas.map(f => ['sal', 'alu', 'agua', 'cont'].includes(f.id) ? Object.assign({}, f, { nota: 'Copiado do mês anterior' }) : Object.assign({}, f, { v: 0, o: 'est', e: 'falta', nota: '' })), op: { vendas: 0, pecas: 0 }, cats: [], pag: [], vend: [], pend: dreP(DRE_PEND_BASE), editado: '' };
+      const nm = { mes: novo, meta: DRE_META_ESCADA[novo] || b.meta, ate: '', aviso: '', padrao: null, L: { tabela: zero(), descontos: zero(), frete: zero(), cmv: zero(), comissao: zero(), taxas: zero(), imposto: zero(), juros: Object.assign({}, b.L.juros, { nota: '' }) }, fixas: b.fixas.map(f => (f.rep != null ? f.rep : ['sal', 'alu', 'agua', 'cont'].includes(f.id)) ? Object.assign({}, f, { rep: true, man: false, nota: 'Copiado do mês anterior' }) : Object.assign({}, f, { v: 0, o: 'est', e: 'falta', nota: '', man: false })), op: { vendas: 0, pecas: 0 }, cats: [], pag: [], vend: [], pend: dreP(DRE_PEND_BASE), editado: '', auto: true, cmvPct: b.cmvPct != null ? b.cmvPct : null };
       S.dreMes = novo; ls.set('belor_dremes', novo); S.dreSheet = null; await dreSalvar(nm); return re();
     }
     else if (sh.tipo === 'cats') m.cats = txt('dTx').split('\n').map(l => l.split(';').map(x => x.trim())).filter(x => x[0] && pnum(x[3]) != null).map(x => ({ n: x[0], p: pnum(x[1]) || 0, c: pnum(x[2]) || 0, v: pnum(x[3]) }));
