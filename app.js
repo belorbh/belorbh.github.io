@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.5.6';
+const VERSAO = '1.7.0';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -130,6 +130,7 @@ function normalizar(j) {
     organico: (j.organico || []).map(r => ({ data: String(r.data).slice(0, 10), igViews: num(r.ig_views), igInter: num(r.ig_interacoes), igCont: num(r.ig_conteudos), igStories: num(r.ig_stories), igAlcance: num(r.ig_alcance), igGanhos: num(r.ig_ganhos), igPerdidos: num(r.ig_perdidos), igTotal: num(r.ig_total), ttViews: num(r.tt_views), ttInter: num(r.tt_interacoes), ttVideos: num(r.tt_videos), ttPerfil: num(r.tt_perfil), ttTotal: num(r.tt_total) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.data)).sort((a, b) => a.data < b.data ? -1 : 1),
     bio: (j.bio || []).map(r => { const o = { data: String(r.data).slice(0, 10) }; for (const k of BIO_COLS) o[k] = num(r[k]); return o; }).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.data)),
     push: j.push || null,
+    dre: j.dre || [],
     diagnostico: j.diagnostico || null,
     fatos: (j.textos && j.textos.fatos) || {},
     versao_servidor: j.versao || 1
@@ -368,6 +369,7 @@ function ligarTips() {
 /* ---------------- ícones ---------------- */
 const IC = {
   hoje: '<svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>',
+  dre: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h2M14 12h2M8 16h2M14 16h2"/></svg>',
   mes: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>',
   funil: '<svg viewBox="0 0 24 24"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/></svg>',
   clientes: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c1.9.7 3.2 2.4 3.5 5.2"/></svg>',
@@ -1219,7 +1221,7 @@ function telaPin(erro) {
 }
 
 /* ---------------- render ---------------- */
-const TABS = [['hoje', 'Hoje'], ['mes', 'Mês'], ['funil', 'Funil'], ['clientes', 'Clientes'], ['micro', 'Micro'], ['boletim', 'Boletim'], ['ajustes', 'Ajustes']];
+const TABS = [['hoje', 'Hoje'], ['mes', 'Mês'], ['dre', 'DRE'], ['funil', 'Funil'], ['clientes', 'Clientes'], ['micro', 'Micro'], ['boletim', 'Boletim'], ['ajustes', 'Ajustes']];
 function render() {
   const app = $('#app');
   if (!S.pin) { app.innerHTML = telaPin(); return; }
@@ -1228,8 +1230,8 @@ function render() {
     return;
   }
   chartSeq = 0; for (const k in TIPS) delete TIPS[k];
-  const corpo = { hoje: telaHoje, mes: telaMes, funil: telaFunil, clientes: telaClientes, micro: telaMicro, boletim: telaBoletim, ajustes: telaAjustes }[S.tab] || telaHoje;
-  const titulos = { hoje: ['Hoje', ''], mes: ['Mês', ''], funil: ['Funil de vendas', 'Da distribuição até o cliente voltar'], clientes: ['Clientes', 'Cadastro, retorno e de onde eles vêm'], micro: ['Microdados', 'Cada número da loja com a meta dele'], boletim: ['Boletim', ''], ajustes: ['Ajustes', ''] };
+  const corpo = { hoje: telaHoje, mes: telaMes, dre: telaDRE, funil: telaFunil, clientes: telaClientes, micro: telaMicro, boletim: telaBoletim, ajustes: telaAjustes }[S.tab] || telaHoje;
+  const titulos = { hoje: ['Hoje', ''], mes: ['Mês', ''], dre: ['DRE', 'Lucro de verdade, mês a mês'], funil: ['Funil de vendas', 'Da distribuição até o cliente voltar'], clientes: ['Clientes', 'Cadastro, retorno e de onde eles vêm'], micro: ['Microdados', 'Cada número da loja com a meta dele'], boletim: ['Boletim', ''], ajustes: ['Ajustes', ''] };
   const nRuins = (() => { try { return microdados(contexto('mes')).filter(x => x.st === 'bad').length; } catch (e) { return 0; } })();
   const y0 = window.scrollY;
   app.innerHTML = `<div class="shell">${topo()}
@@ -1277,6 +1279,390 @@ function checarVendaNova() {
   S.vendasVistas = { dia: hoje, n };
   if (ant && ant.dia === hoje && n > ant.n && S.somOn && document.visibilityState === 'visible') somVenda();
 }
+
+/* ================= DRE (v1.7.0) ================= */
+const DRE_ORIG = { phibo: 'Phibo', meta: 'Meta Ads', marcelo: 'Informado por Marcelo', calc: 'Calculado', est: 'Estimado' };
+const DRE_META_ESCADA = { '2026-10': 100000, '2026-11': 150000, '2026-12': 200000, '2027-01': 120000 };
+const DRE_HIST = { '2026-01': 9019, '2026-02': 11385, '2026-03': 20241, '2026-04': 13033, '2026-05': 15788, '2026-06': 30065, '2026-07': 24622, '2026-08': 34279, '2026-09': 50543, '2026-10': 39940 };
+const DRE_PEND_BASE = [
+  ['imposto', 'Imposto: outubro tem só R$ 164,10 (0,4% da receita) e novembro está sem imposto. De janeiro a outubro a loja vendeu cerca de R$ 249 mil e o limite do MEI é R$ 81 mil por ano. Perguntar ao contador o que será cobrado, inclusive de meses passados. Como ME no Simples, o imposto provavelmente fica em torno de 4% a 5% da receita (estimativa, confirmar com o contador).'],
+  ['taxas', 'Taxas de maquininha: o valor é estimativa. Falta saber se o crédito foi à vista, 2–3x ou 4–5x, ou ler o extrato da maquininha.'],
+  ['copa', 'Comida da equipe: confirmar se o vale alimentação de R$ 500 do Júlio está dentro do R$ 1.064,89 ou é pago por fora (se for por fora, a sobra cai R$ 500).'],
+  ['faltando', 'Itens que podem estar faltando: editora de vídeo (R$ 10 por vídeo), motoboy/Correios, embalagens, limpeza, internet, manutenção, perdas de estoque.'],
+  ['cmv', 'Custo das peças (CMV): usa o custo cadastrado no Phibo. Falta conferir peças com custo zero e a categoria "Sem categoria".']
+];
+const DRE_PEND_NOV = [
+  ['fechar', 'Novembro: trocar as estimativas (água e luz, contador, copa, anúncios, maquininha) pelos valores reais quando fechar o mês e lançar o imposto.'],
+  ['meta', 'Meta de novembro: confirmar qual é a oficial (R$ 150 mil da escada, cerca de R$ 50 mil no Phibo ou cerca de R$ 68 mil no painel da Belor).']
+];
+const dreL = (v, o, e, nota) => ({ v, o, e: e || 'ok', nota: nota || '' });
+const dreFx = (id, n, v, o, e, nota) => Object.assign({ id, n }, dreL(v, o, e, nota));
+const dreP = lista => lista.map(([id, t]) => ({ id, t, f: false }));
+function dreSeed() {
+  const out = {};
+  out['2026-10'] = {
+    mes: '2026-10', meta: 100000, ate: '', aviso: '', padrao: null,
+    L: { tabela: dreL(43729.86, 'phibo'), descontos: dreL(3790.12, 'phibo'), frete: dreL(121.39, 'phibo'), cmv: dreL(16511.37, 'phibo'), comissao: dreL(440.63, 'phibo'), taxas: dreL(330, 'est', 'est', 'Estimado: o Phibo não traz'), imposto: dreL(164.10, 'marcelo'), juros: dreL(500, 'marcelo') },
+    fixas: [dreFx('sal', 'Salários', 4800, 'marcelo'), dreFx('alu', 'Aluguel', 3127, 'marcelo'), dreFx('anu', 'Anúncios Meta', 1524.15, 'meta', 'ok', 'Campanha BH'), dreFx('agua', 'Água e luz', 340.84, 'marcelo'), dreFx('cont', 'Contador, Phibo e Nuvemshop', 613, 'marcelo', 'ok', 'R$ 300 contador (3 primeiros meses) + R$ 149 Phibo + R$ 164 Nuvemshop'), dreFx('copa', 'Comida, aniversário e extensão', 1064.89, 'phibo', 'ok', 'Grupo de despesas do Phibo')],
+    op: { vendas: 242, pecas: 515 },
+    cats: [['Camiseta', 175, 4621.84, 14648.25], ['Calça', 44, 3517.20, 7634.56], ['Bermuda', 126, 3286.32, 6318.74], ['Sem categoria', 66, 1638.12, 5279.34], ['Kit dry fit', 36, 1440.00, 3599.64], ['Tênis', 5, 710.00, 2424.77], ['Papete', 13, 455.00, 1299.87], ['Boné', 19, 396.21, 1249.81], ['Cueca', 22, 274.00, 779.94], ['Óculos', 2, 98.14, 189.98], ['Corretinha', 3, 43.30, 159.97], ['Meia', 4, 31.24, 144.99]].map(a => ({ n: a[0], p: a[1], c: a[2], v: a[3] })),
+    pag: [{ n: 'Pix', v: 21812.80 }, { n: 'Dinheiro', v: 6898.47 }, { n: 'Crédito', v: 6170.38 }, { n: 'Débito', v: 5179.48 }],
+    vend: [{ n: 'Júlio', v: 25373.50, d: 2559.82, pa: 2.16 }, { n: 'Dyeniffer', v: 14687.63, d: 1230.30, pa: 2.08 }],
+    pend: dreP(DRE_PEND_BASE), editado: ''
+  };
+  out['2026-11'] = {
+    mes: '2026-11', meta: 150000, ate: '2026-11-25', padrao: 20,
+    aviso: 'Novembro ainda não fechou. As vendas vão de 1 a 25/11. Salário e aluguel contam o mês inteiro, os anúncios vêm do painel da Belor, e água e luz, contador e copa repetem outubro. O imposto ainda não foi lançado.',
+    L: { tabela: dreL(47466.67, 'phibo'), descontos: dreL(6148.81, 'phibo'), frete: dreL(179.46, 'phibo'), cmv: dreL(18574.27, 'phibo'), comissao: dreL(375.81, 'phibo'), taxas: dreL(434.12, 'est', 'est', 'Mesma taxa média de outubro (2,9% do cartão)'), imposto: dreL(0, 'est', 'falta'), juros: dreL(500, 'marcelo') },
+    fixas: [dreFx('sal', 'Salários', 4800, 'marcelo', 'ok', 'Fixo, igual a outubro'), dreFx('alu', 'Aluguel', 3127, 'marcelo', 'ok', 'Fixo, igual a outubro'), dreFx('anu', 'Anúncios Meta', 2190, 'est', 'est', 'Painel da Belor'), dreFx('agua', 'Água e luz', 340.84, 'est', 'est', 'Igual a outubro'), dreFx('cont', 'Contador, Phibo e Nuvemshop', 613, 'est', 'est', 'Igual a outubro'), dreFx('copa', 'Comida, aniversário e extensão', 1064.89, 'est', 'est', 'Igual a outubro')],
+    op: { vendas: 211, pecas: 522 },
+    cats: [['Camiseta', 174, 5384.15, 14798.26], ['Calça', 43, 3742.80, 8069.57], ['Kit dry fit', 63, 2520.00, 6299.37], ['Sem categoria', 70, 1770.10, 5664.30], ['Bermuda', 96, 2585.44, 4939.04], ['Tênis', 4, 255.00, 1979.69], ['Papete', 17, 1010.00, 1684.84], ['Boné', 18, 325.76, 1239.82], ['Óculos', 6, 289.92, 694.94], ['Meia', 10, 135.40, 574.95], ['Bermuda jogador original', 4, 260.00, 479.96], ['Cueca', 9, 98.00, 284.98], ['Camisa Brasil', 3, 75.00, 267.00], ['Camisa Lacoste jersey', 1, 52.70, 249.99], ['Corretinha', 4, 70.00, 239.96]].map(a => ({ n: a[0], p: a[1], c: a[2], v: a[3] })),
+    pag: [{ n: 'Pix', v: 21137.60 }, { n: 'Crédito', v: 9399.63 }, { n: 'Débito', v: 5530.46 }, { n: 'Dinheiro', v: 5429.63 }],
+    vend: [{ n: 'Júlio', v: 28970.16, d: 4534.72, pa: 2.54 }, { n: 'Dyeniffer', v: 12527.16, d: 1614.09, pa: 2.33 }],
+    pend: dreP(DRE_PEND_BASE.concat(DRE_PEND_NOV)), editado: ''
+  };
+  return out;
+}
+
+/* ---- dados: seed + servidor + o que ainda não subiu ---- */
+function dreStore() {
+  const out = dreSeed();
+  ((S.data && S.data.dre) || []).forEach(r => { try { const m = JSON.parse(r.json); if (m && /^\d{4}-\d{2}$/.test(m.mes)) out[m.mes] = m; } catch (e) {} });
+  const pend = ls.get('belor_dre_pend', {});
+  for (const k in pend) out[k] = pend[k];
+  return out;
+}
+const dreMesesLista = st => Object.keys(st).sort();
+const dreNomeMes = mes => { const { y, m } = ymd(mes + '-01'); return cap(MES[m - 1]) + (y !== 2026 ? ' ' + y : ''); };
+const dreVal = (m, k) => (m.L[k] && m.L[k].v != null) ? +m.L[k].v : 0;
+const r2d = v => Math.round(v * 100) / 100;
+function dreCalc(m) {
+  const tab = dreVal(m, 'tabela'), desc = dreVal(m, 'descontos'), fr = dreVal(m, 'frete');
+  const rec = r2d(tab - desc + fr), cmv = dreVal(m, 'cmv'), lb = r2d(rec - cmv);
+  const com = dreVal(m, 'comissao'), tx = dreVal(m, 'taxas'), imp = dreVal(m, 'imposto');
+  const mc = r2d(lb - com - tx - imp);
+  const fixas = r2d(sum(m.fixas, f => f.v)), op = r2d(mc - fixas), jur = dreVal(m, 'juros'), fin = r2d(op - jur);
+  const pm = rec > 0 ? mc / rec : 0;
+  return { tab, desc, fr, rec, cmv, lb, com, tx, imp, mc, fixas, op, jur, fin, pm, empate: pm > 0 ? fixas / pm : null, empateJ: pm > 0 ? (fixas + jur) / pm : null };
+}
+const dreFixaGrupo = f => ({ sal: 'sal', alu: 'alu', anu: 'anu', agua: 'cont', cont: 'cont' }[f.id] || 'copa');
+
+/* ---- gravar ---- */
+async function dreSalvar(m, quieto) {
+  m.editado = new Date().toISOString();
+  const pend = ls.get('belor_dre_pend', {}); pend[m.mes] = m; ls.set('belor_dre_pend', pend);
+  let ok = false;
+  try {
+    const r = await postar({ acao: 'dre', salvar: [{ mes: m.mes, json: JSON.stringify(m) }] });
+    ok = !!(r && r.ok);
+    if (ok) { const p2 = ls.get('belor_dre_pend', {}); delete p2[m.mes]; ls.set('belor_dre_pend', p2); if (S.data) { S.data.dre = r.dre || S.data.dre; ls.set('belor_cache', S.data); } }
+  } catch (e) {}
+  if (!quieto) toast(ok ? 'Salvo' : 'Salvo só neste aparelho (sem conexão)');
+  return ok;
+}
+async function dreSyncPendentes() {
+  if (S._dreSync) return; const pend = ls.get('belor_dre_pend', {}); const ks = Object.keys(pend); if (!ks.length) return;
+  S._dreSync = true;
+  for (const k of ks) { if (!(await dreSalvar(pend[k], true))) break; }
+  S._dreSync = false; S._mesmaTela = true; if (S.tab === 'dre' && !S.dreSheet) render();
+}
+
+/* ---- peças visuais ---- */
+const dreTag = o => `<span class="dre-tag o-${o}">${esc(DRE_ORIG[o] || o)}</span>`;
+const dreSt = (e, o) => e === 'est' ? (o === 'est' ? '' : '<span class="dre-st">Estimado</span>') : e === 'falta' ? '<span class="dre-st">Falta informar</span>' : '';
+const dreBrlNeg = v => v == null ? '—' : (v > 0 ? '−' : '') + brl(Math.abs(v));
+const drePct = (v, d) => v == null || !isFinite(v) ? '—' : pct(v, d == null ? 1 : d);
+function dreAnel(p, cor) {
+  const R = 22, C = 2 * Math.PI * R, f = Math.max(0, Math.min(1, p || 0));
+  return `<svg class="dre-anel" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="${R}" fill="none" stroke="var(--grid)" stroke-width="6"/><circle cx="28" cy="28" r="${R}" fill="none" stroke="${cor}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(C * f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 28 28)"/><text x="28" y="32" text-anchor="middle" font-size="12" font-weight="800" fill="currentColor">${OCULTO() ? '••' : nf0.format(Math.round((p || 0) * 100))}%</text></svg>`;
+}
+
+/* ---- cartões ---- */
+function dreResumo(m, c) {
+  const pM = m.meta > 0 ? c.rec / m.meta : 0;
+  return `<div class="dre-tiles">
+    <div class="dre-tile t-rec"><div class="dre-tl">Receita líquida</div><div class="dre-tv">${brl0(c.rec)}</div><div class="dre-ts">${dreAnel(pM, 'var(--s1)')}<span>da meta de ${brlK(m.meta)}</span></div></div>
+    <div class="dre-tile t-lb"><div class="dre-tl">Lucro bruto</div><div class="dre-tv">${brl0(c.lb)}</div><div class="dre-ts"><b>${drePct(c.rec > 0 ? c.lb / c.rec : null)}</b> de margem</div></div>
+    <div class="dre-tile t-op"><div class="dre-tl">Sobrou no mês</div><div class="dre-tv">${brl0(c.op)}</div><div class="dre-ts"><b>${drePct(c.rec > 0 ? c.op / c.rec : null)}</b> da receita</div></div>
+    <div class="dre-tile t-eq"><div class="dre-tl">Ponto de empate</div><div class="dre-tv">${c.empateJ == null ? '—' : brl0(c.empateJ)}</div><div class="dre-ts">por mês, já com os juros</div></div></div>`;
+}
+function dreVendas(m, c) {
+  const v = m.op.vendas, p = m.op.pecas, tk = v > 0 ? c.rec / v : null, pa = v > 0 ? p / v : null;
+  return `<div class="card"><div class="card-h"><div class="card-t">Números de venda</div><button class="dre-lnk" data-dre="sheet" data-v="phibo">Atualizar</button></div>
+    <div class="dre-mini"><div><span>Vendas feitas</span><b>${qtd(v)}</b></div><div><span>Peças vendidas</span><b>${qtd(p)}</b></div><div><span>Ticket médio</span><b>${brl(tk)}</b></div><div><span>Peças por venda</span><b>${dec2(pa)}</b></div></div>
+    <div class="row"><span>Descontos dados</span><span>${brl(c.desc)} · ${drePct(c.tab > 0 ? c.desc / c.tab : null)} da tabela</span></div></div>`;
+}
+function dreGrupos(m, c) {
+  const g = { sal: 0, alu: 0, anu: 0, cont: 0, copa: 0 };
+  m.fixas.forEach(f => { g[dreFixaGrupo(f)] += +f.v || 0; });
+  return [
+    ['Peças (custo)', c.cmv, 'var(--s2)'], ['Equipe', g.sal + c.com, 'var(--s1)'], ['Aluguel', g.alu, 'var(--s4)'], ['Anúncios', g.anu, 'var(--ig)'],
+    ['Contas e impostos', g.cont + c.tx + c.imp, 'var(--ghost)'], ['Copa e loja', g.copa, 'var(--s3)'], ['Sobrou', Math.max(0, c.op), 'var(--good)']
+  ];
+}
+function dreCem(m, c) {
+  const gr = dreGrupos(m, c), tot = gr.reduce((s, x) => s + x[1], 0) || 1;
+  return `<div class="card"><div class="card-h"><div class="card-t">De cada R$ 100 que a loja vendeu</div></div>
+    <div class="dre-stack" role="img" aria-label="Divisão de cada R$ 100">${gr.map(([n, v, cor]) => v > 0 ? `<i style="width:${(v / tot * 100).toFixed(2)}%;background:${cor}"></i>` : '').join('')}</div>
+    <div class="dre-leg">${gr.map(([n, v, cor]) => `<div><i style="background:${cor}"></i><span>${n}</span><b>${OCULTO() ? '••' : nf2.format(v / tot * 100)}</b></div>`).join('')}</div>
+    ${c.op < 0 ? `<div class="hint mt8">Neste mês as despesas passaram da margem: o resultado operacional é negativo (${brl(c.op)}).</div>` : ''}</div>`;
+}
+function dreMetaCard(m, c) {
+  const alvo = Math.max(m.meta, c.empateJ || 0, c.rec) * 1.02 || 1;
+  const w = v => Math.max(0, Math.min(100, v / alvo * 100)).toFixed(2);
+  return `<div class="card"><div class="card-h"><div class="card-t">Meta do mês</div><button class="dre-lnk" data-dre="sheet" data-v="meta">Editar meta</button></div>
+    <div class="dre-meta"><div class="dre-meta-b"><i class="f" style="width:${w(c.rec)}%"></i>${c.empateJ ? `<i class="m e" style="left:${w(c.empateJ)}%"></i>` : ''}<i class="m g" style="left:${w(m.meta)}%"></i></div></div>
+    <div class="dre-leg two"><div><i style="background:var(--s1)"></i><span>Vendido</span><b>${brl0(c.rec)}</b></div><div><i style="background:var(--warn)"></i><span>Empate</span><b>${c.empateJ ? brl0(c.empateJ) : '—'}</b></div><div><i style="background:var(--gold)"></i><span>Meta</span><b>${brl0(m.meta)}</b></div></div></div>`;
+}
+function dreCascata(m, c) {
+  const g = { sal: 0, alu: 0, anu: 0, cont: 0, copa: 0 };
+  m.fixas.forEach(f => { g[dreFixaGrupo(f)] += +f.v || 0; });
+  const passos = [['Peças', c.cmv], ['Comissão, taxas e imposto', c.com + c.tx + c.imp], ['Salários', g.sal], ['Aluguel', g.alu], ['Anúncios', g.anu], ['Contas e copa', g.cont + g.copa]];
+  const T = c.rec > 0 ? c.rec : 1; let run = c.rec;
+  let h = `<div class="dre-wf"><div class="dre-wr"><span>Receita</span><div class="tr"><i style="left:0;width:100%;background:var(--s1)"></i></div><b>${brl0(c.rec)}</b></div>`;
+  passos.forEach(([n, v]) => { const ini = Math.max(0, (run - v) / T * 100), larg = Math.min(100 - ini, v / T * 100); h += `<div class="dre-wr"><span>${n}</span><div class="tr"><i style="left:${ini.toFixed(2)}%;width:${Math.max(larg, .4).toFixed(2)}%;background:var(--bad)"></i></div><b class="neg">−${brl0(v).replace('R$ ', '')}</b></div>`; run -= v; });
+  h += `<div class="dre-wr fim"><span>Sobrou</span><div class="tr"><i style="left:0;width:${Math.max(0, Math.min(100, c.op / T * 100)).toFixed(2)}%;background:var(--good)"></i></div><b>${brl0(c.op)}</b></div></div>`;
+  return `<div class="card"><div class="card-h"><div class="card-t">Da venda até a sobra</div></div>${h}</div>`;
+}
+function dreCategorias(m) {
+  const cats = (m.cats || []).slice().sort((a, b) => b.v - a.v);
+  const bt = `<button class="dre-lnk" data-dre="sheet" data-v="cats">Editar</button>`;
+  if (!cats.length) return `<div class="card"><div class="card-h"><div class="card-t">O que mais vendeu e quanto sobra</div>${bt}</div><div class="hint">Sem categorias neste mês ainda.</div></div>`;
+  const mx = cats[0].v || 1;
+  return `<div class="card"><div class="card-h"><div class="card-t">O que mais vendeu e quanto sobra</div>${bt}</div>
+    ${cats.map(k => { const mg = k.v > 0 ? 1 - k.c / k.v : 0, cor = mg >= .65 ? 'var(--good)' : mg >= .55 ? 'var(--s1)' : 'var(--s2)'; return `<div class="dre-cat"><div class="n"><span>${esc(k.n)}</span><em>${qtd(k.p)} pç</em></div><div class="tr"><i style="width:${(k.v / mx * 100).toFixed(1)}%;background:${cor}"></i></div><div class="v"><b>${brl0(k.v)}</b><em style="color:${cor}">${drePct(mg, 0)} sobra</em></div></div>`; }).join('')}
+    <div class="dre-leg two mt8"><div><i style="background:var(--good)"></i><span>65% ou mais</span></div><div><i style="background:var(--s1)"></i><span>55% a 64%</span></div><div><i style="background:var(--s2)"></i><span>abaixo de 55%</span></div></div>
+    <div class="hint">Sobra = 1 − custo ÷ venda a preço de tabela.</div></div>`;
+}
+function drePagto(m) {
+  const pag = (m.pag || []).filter(p => p.v > 0), tot = sum(pag, p => p.v), cores = ['var(--s1)', 'var(--s3)', 'var(--s4)', 'var(--s2)', 'var(--ghost)'];
+  const bt = `<button class="dre-lnk" data-dre="sheet" data-v="pag">Editar</button>`;
+  if (!pag.length) return `<div class="card"><div class="card-h"><div class="card-t">Como o cliente paga</div>${bt}</div><div class="hint">Sem dados neste mês ainda.</div></div>`;
+  let ac = 0; const fat = pag.map((p, i) => { const a = ac / tot * 100; ac += p.v; return `${cores[i % 5]} ${a.toFixed(2)}% ${(ac / tot * 100).toFixed(2)}%`; }).join(',');
+  return `<div class="card"><div class="card-h"><div class="card-t">Como o cliente paga</div>${bt}</div>
+    <div class="dre-pag"><div class="dre-rosca" style="background:conic-gradient(${fat})"><span>${brlK(tot)}</span></div>
+    <div class="dre-leg col">${pag.map((p, i) => `<div><i style="background:${cores[i % 5]}"></i><span>${esc(p.n)}</span><b>${drePct(p.v / tot, 0)}</b></div>`).join('')}</div></div></div>`;
+}
+function dreVendedores(m) {
+  const vd = m.vend || [], tot = sum(vd, x => x.v), bt = `<button class="dre-lnk" data-dre="sheet" data-v="vend">Editar</button>`;
+  if (!vd.length) return `<div class="card"><div class="card-h"><div class="card-t">Vendedores</div>${bt}</div><div class="hint">Sem dados neste mês ainda.</div></div>`;
+  return `<div class="card"><div class="card-h"><div class="card-t">Vendedores</div>${bt}</div>
+    <div class="dre-stack">${vd.map((x, i) => `<i style="width:${(x.v / (tot || 1) * 100).toFixed(2)}%;background:${i ? 'var(--ig)' : 'var(--s1)'}"></i>`).join('')}</div>
+    ${vd.map((x, i) => `<div class="dre-vd"><div class="top"><i style="background:${i ? 'var(--ig)' : 'var(--s1)'}"></i><b>${esc(x.n)}</b><span>${brl0(x.v)} · ${drePct(x.v / (tot || 1), 1)}</span></div>
+      <div class="sub">Desconto ${brl0(x.d)} (${drePct(x.v + x.d > 0 ? x.d / (x.v + x.d) : null)} do preço de tabela) · ${dec2(x.pa)} peças por venda</div></div>`).join('')}</div>`;
+}
+function dreLinha(m, c, def, i) {
+  const pr = c.rec > 0 ? 1 / c.rec : 0;
+  if (def.r) {
+    const v = c[def.r]; const cor = { rec: 's1', lb: 'gold', mc: 's3', op: 'good', fin: 'good2' }[def.r];
+    return `<div class="dre-row res r-${cor}"><div class="nm"><b>= ${def.t}</b></div><div class="vl"><b>${brl(v)}</b></div><div class="pc"><em>${drePct(c.rec > 0 ? v * pr : null)} da receita</em></div></div>`;
+  }
+  const L = m.L[def.k], v = L.v || 0, neg = def.s === '-', est = L.e !== 'ok';
+  return `<button class="dre-row ${est ? 'est' : ''}" data-dre="edit" data-k="${def.k}"><div class="nm"><span>${neg ? '−' : '+'} ${esc(def.t)}</span><div class="tg">${dreTag(L.o)}${dreSt(L.e, L.o)}</div></div>
+    <div class="vl ${neg ? 'neg' : 'pos'}"><b>${neg && v ? '−' : ''}${brl(v)}</b></div><div class="pc"><i class="${neg ? 'neg' : 'pos'}" style="width:${Math.min(100, Math.abs(v) * pr * 100).toFixed(1)}%"></i><em>${drePct(c.rec > 0 ? v * pr : null)}</em></div>${L.nota ? `<div class="nt">${esc(L.nota)}</div>` : ''}</button>`;
+}
+function dreFixaRow(m, c, f) {
+  const pr = c.rec > 0 ? 1 / c.rec : 0, est = f.e !== 'ok';
+  return `<button class="dre-row ${est ? 'est' : ''}" data-dre="editfixa" data-id="${esc(f.id)}"><div class="nm"><span>− ${esc(f.n)}</span><div class="tg">${dreTag(f.o)}${dreSt(f.e, f.o)}</div></div>
+    <div class="vl neg"><b>${f.v ? '−' : ''}${brl(f.v || 0)}</b></div><div class="pc"><i class="neg" style="width:${Math.min(100, (f.v || 0) * pr * 100).toFixed(1)}%"></i><em>${drePct(c.rec > 0 ? (f.v || 0) * pr : null)}</em></div>${f.nota ? `<div class="nt">${esc(f.nota)}</div>` : ''}</button>`;
+}
+function dreTabela(m, c) {
+  const pre = [{ k: 'tabela', t: 'Vendas a preço de tabela', s: '+' }, { k: 'descontos', t: 'Descontos dados', s: '-' }, { k: 'frete', t: 'Frete cobrado', s: '+' }, { r: 'rec', t: 'Receita líquida' }, { k: 'cmv', t: 'CMV · custo das peças vendidas', s: '-' }, { r: 'lb', t: 'Lucro bruto' }, { k: 'comissao', t: 'Comissão da Dyeniffer (3%)', s: '-' }, { k: 'taxas', t: 'Taxas de maquininha', s: '-' }, { k: 'imposto', t: 'Imposto', s: '-' }, { r: 'mc', t: 'Margem de contribuição' }];
+  let h = pre.map((d, i) => dreLinha(m, c, d, i)).join('');
+  h += `<div class="dre-sub">Despesas fixas do mês</div>` + m.fixas.map(f => dreFixaRow(m, c, f)).join('') + `<div class="dre-tot"><span>Total das despesas fixas</span><b>${brl(c.fixas)}</b></div><button class="dre-add" data-dre="addfixa">+ Adicionar despesa</button>`;
+  h += dreLinha(m, c, { r: 'op', t: 'Resultado operacional' }, 0) + dreLinha(m, c, { k: 'juros', t: 'Juros do empréstimo', s: '-' }, 0) + dreLinha(m, c, { r: 'fin', t: 'Resultado depois dos juros' }, 0);
+  return `<div class="card dre-tab"><div class="card-h"><div class="card-t">DRE completo</div><span class="card-a">toque numa linha para editar</span></div>${h}</div>`;
+}
+function dreEvolucao(st, atual) {
+  const meses = Object.keys(DRE_HIST).concat(dreMesesLista(st).filter(k => !DRE_HIST[k] || k === '2026-10')).filter((x, i, a) => a.indexOf(x) === i).sort();
+  const val = k => { if (st[k] && k !== '2026-10') { const c = dreCalc(st[k]); return c.rec - c.fr; } return DRE_HIST[k] || 0; };
+  const mx = Math.max.apply(null, meses.map(val)) || 1;
+  return `<div class="card"><div class="card-h"><div class="card-t">Receita mês a mês</div><span class="card-a">sem frete</span></div>
+    <div class="dre-evo">${meses.map(k => { const v = val(k), com = !!st[k]; return `<div class="${k === atual ? 'on' : ''}"><b>${OCULTO() ? '••' : nf0.format(Math.round(v / 1000))}</b><i class="${com ? 'ok' : ''}" style="height:${Math.max(3, v / mx * 100).toFixed(1)}%"></i><span>${cap(MES[+k.slice(5) - 1]).slice(0, 3)}</span></div>`; }).join('')}</div>
+    <div class="hint">Valores em R$ mil. Dourado = mês com custos lançados (lucro real). Cinza = só a receita, sem custos lançados.</div></div>`;
+}
+function drePendencias(m) {
+  const l = m.pend || [];
+  return `<div class="sec-t">Falta confirmar</div><div class="card">
+    ${l.length ? l.map((p, i) => `<div class="dre-pd ${p.f ? 'ok' : ''}"><button class="ck" data-dre="pendtoggle" data-i="${i}" aria-label="${p.f ? 'Marcar como pendente' : 'Marcar como resolvida'}">${p.f ? IC.ok : ''}</button><div class="tx">${esc(p.t)}</div><button class="x" data-dre="pendedit" data-i="${i}" aria-label="Editar">✎</button></div>`).join('') : '<div class="hint">Nada pendente.</div>'}
+    <button class="dre-add" data-dre="pendadd">+ Adicionar pendência</button></div>`;
+}
+function dreAlertas(st, m, c) {
+  const a = [], ms = dreMesesLista(st), ant = ms.filter(k => k < m.mes).pop();
+  const pd = c.tab > 0 ? c.desc / c.tab : null;
+  if (pd != null) {
+    let t = `Desconto de ${dreNomeMes(m.mes).toLowerCase()}${m.ate ? ' até agora' : ''}: <b>${brl0(c.desc)}</b> (${drePct(pd, 2)} da tabela).`;
+    let st2 = 'warn';
+    if (ant) { const ca = dreCalc(st[ant]); if (ca.tab > 0) { const pa = ca.desc / ca.tab, dif = (pd - pa) * c.tab; t += ` Em ${dreNomeMes(ant).toLowerCase()} foi ${drePct(pa, 2)}. ${dif > 0 ? `Cerca de <b>${brl0(dif)}</b> a mais de margem perdida.` : 'Melhorou.'}`; if (dif <= 0) st2 = 'good'; } }
+    const alu = m.fixas.find(f => f.id === 'alu'); if (alu && c.desc > alu.v) t += ' É maior que o aluguel.';
+    a.push([st2, t]);
+  }
+  if (!m.ate) {
+    const prev = ant ? (dreCalc(st[ant]).rec - dreCalc(st[ant]).fr) : DRE_HIST[addMesISO(m.mes, -1)];
+    const atu = c.rec - c.fr;
+    if (prev > 0) { const v = atu / prev - 1; a.push([v < 0 ? 'bad' : 'good', `A venda de ${dreNomeMes(m.mes).toLowerCase()} foi <b>${drePct(Math.abs(v), 0)} ${v < 0 ? 'menor' : 'maior'}</b> que a do mês anterior (${brl0(prev)}).`]); }
+  }
+  const top = (m.cats || []).slice().sort((x, y) => y.v - x.v).slice(0, 5).filter(k => k.v > 0);
+  if (top.length) {
+    const pior = top.slice().sort((x, y) => y.c / y.v - x.c / x.v)[0], melhor = top.filter(k => /camiseta/i.test(k.n))[0];
+    a.push(['warn', `<b>${esc(pior.n)}</b> tem a pior relação de custo entre as 5 maiores categorias: o custo é ${drePct(pior.c / pior.v, 0)} do preço de tabela.${melhor ? ` A camiseta (${drePct(melhor.c / melhor.v, 0)}) paga as contas.` : ''}`]);
+  }
+  if (m.padrao > 0) a.push(['warn', `Neste mês, <b>${qtd(m.padrao)} vendas</b> foram para "Cliente Padrão" (sem cadastro).`]);
+  const imp = m.L.imposto;
+  if (imp && (imp.e === 'falta' || (c.rec > 0 && c.imp / c.rec < .01))) a.push(['bad', `Imposto: ${imp.e === 'falta' ? 'ainda não foi lançado' : 'está em ' + drePct(c.rec > 0 ? c.imp / c.rec : 0, 1) + ' da receita'}. Como ME no Simples, costuma ficar perto de 4% a 5% (aqui, ${brl0(c.rec * .04)} a ${brl0(c.rec * .05)}). Estimativa: confirme com o contador.`]);
+  return a;
+}
+function addMesISO(mes, n) { const { y, m } = ymd(mes + '-01'); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); }
+function dreAlertasCard(st, m, c) {
+  const al = dreAlertas(st, m, c);
+  return `<div class="sec-t">Alertas</div>` + al.map(([s, t]) => `<div class="alert ${s}">${IC.warn}<div>${t}</div></div>`).join('') +
+    `<div class="card dre-metodo"><div class="card-h"><div class="card-t">Método do Lásaro do Carmo</div></div><ul>
+      <li>O DRE é o "eletrocardiograma" da loja: olhe todo mês, não só o faturamento.</li>
+      <li>Vender mais não é lucrar mais: acompanhe custos e descontos contra a receita.</li>
+      <li>Só invista com fluxo de caixa livre, nunca com o capital de giro.</li>
+      <li>A retirada dos sócios pesa na saúde financeira (hoje não há pró-labore) e não entra neste DRE.</li>
+      <li>Reunião semanal de resultado e revisão mensal: resultado operacional, lucro líquido e variação dos custos.</li>
+      <li>Dívida: empréstimo de R$ 50 mil, juros de 1% ao mês (R$ 500, já no DRE), vence entre abril e junho de 2027. O principal é dívida, não despesa: sai do caixa e não entra no DRE.</li></ul>
+      <div class="hint">Leitura de gestão, não é aconselhamento contábil nem recomendação de investimento.</div></div>`;
+}
+function dreComoEsta(m, c) {
+  const hoje = hojeISO(), ym = m.mes;
+  let faltaMeta = Math.max(0, m.meta - c.rec), dias = null, media = null, linhaDias = '';
+  if (m.ate) {
+    const ini = addDias(m.ate, 1) > hoje ? addDias(m.ate, 1) : hoje;
+    dias = 0; for (let d = ini; d.slice(0, 7) === ym; d = addDias(d, 1)) if (lojaAbre(d)) dias++;
+    media = dias > 0 ? faltaMeta / dias : null;
+    linhaDias = `<div class="row"><span>Dias que faltam no mês</span><span>${qtd(dias)}${media != null && faltaMeta > 0 ? ` · precisa de ${brl0(media)} por dia` : ''}</span></div>`;
+  }
+  const empate = c.empateJ, passou = empate != null && c.rec >= empate;
+  const sit = empate == null ? { cor: 'warn', t: 'Ainda não dá para calcular o ponto de empate. Falta lançar as vendas e os custos do mês.' }
+    : passou ? { cor: 'good', t: `Já passou do ponto de empate. Está dando <b>LUCRO de ${brl0(c.fin)}</b>${m.ate ? ' até agora' : ''}.` }
+      : { cor: 'bad', t: `Faltam <b>${brl0(empate - c.rec)}</b> para empatar. Hoje está no <b>PREJUÍZO de ${brl0(Math.max(0, c.fixas + c.jur - c.mc))}</b>.` };
+  const alvo = Math.max(m.meta, empate || 0, c.rec) * 1.02 || 1, w = v => Math.max(0, Math.min(100, v / alvo * 100)).toFixed(2);
+  return `<div class="sec-t">Como está a loja</div><div class="card dre-como ${sit.cor}">
+    <div class="dre-sit">${sit.t}</div>
+    ${m.ate ? `<div class="hint">Números até o dia ${ddmm(m.ate)}. Os gastos estimados podem mudar.</div>` : ''}
+    <div class="dre-meta"><div class="dre-meta-b"><i class="f" style="width:${w(c.rec)}%"></i>${empate ? `<i class="m e" style="left:${w(empate)}%"></i>` : ''}<i class="m g" style="left:${w(m.meta)}%"></i></div></div>
+    <div class="row"><span>Já faturou</span><span><b>${brl0(c.rec)}</b></span></div>
+    <div class="row"><span>Ponto de empate (com juros)</span><span><b>${empate ? brl0(empate) : '—'}</b>${c.empate ? `<br><small>sem juros: ${brl0(c.empate)}</small>` : ''}</span></div>
+    <div class="row"><span>Falta para a meta de ${brl0(m.meta)}</span><span><b>${brl0(faltaMeta)}</b> · ${drePct(m.meta > 0 ? faltaMeta / m.meta : null, 0)}</span></div>
+    ${linhaDias}
+    <div class="row"><span>Lucro por R$ 100 vendidos</span><span><b>${c.rec > 0 ? (OCULTO() ? '••' : 'R$ ' + nf2.format(c.fin / c.rec * 100)) : '—'}</b></span></div>
+    <div class="hint">Lucro = resultado depois dos juros. Não é aconselhamento contábil.</div></div>`;
+}
+
+/* ---- folha de edição ---- */
+function dreSheetHtml(st, m) {
+  const sh = S.dreSheet; if (!sh) return '';
+  const inp = (id, rot, val, extra) => `<div class="field"><label for="${id}">${rot}</label><input class="input num" id="${id}" inputmode="decimal" value="${esc(val == null ? '' : val)}" ${extra || ''}></div>`;
+  const fmt = v => v == null ? '' : String(v).replace('.', ',');
+  const origSel = cur => `<div class="field"><label>Origem</label><div class="dre-opts">${Object.keys(DRE_ORIG).map(k => `<button type="button" data-dre="pick" data-g="o" data-v="${k}" aria-pressed="${cur === k}">${DRE_ORIG[k]}</button>`).join('')}</div></div>`;
+  const stSel = cur => `<div class="field"><label>Situação</label><div class="seg"><button type="button" data-dre="pick" data-g="e" data-v="ok" aria-pressed="${cur === 'ok'}">Confirmado</button><button type="button" data-dre="pick" data-g="e" data-v="est" aria-pressed="${cur === 'est'}">Estimado</button><button type="button" data-dre="pick" data-g="e" data-v="falta" aria-pressed="${cur === 'falta'}">Falta informar</button></div></div>`;
+  let t = '', body = '', btn = 'Salvar';
+  const P = S.drePick || {};
+  if (sh.tipo === 'linha' || sh.tipo === 'fixa') {
+    const L = sh.tipo === 'linha' ? m.L[sh.k] : m.fixas.find(f => f.id === sh.id); if (!L) return '';
+    P.o = P.o || L.o; P.e = P.e || L.e; S.drePick = P;
+    t = sh.tipo === 'linha' ? ({ tabela: 'Vendas a preço de tabela', descontos: 'Descontos dados', frete: 'Frete cobrado', cmv: 'CMV (custo das peças)', comissao: 'Comissão da Dyeniffer', taxas: 'Taxas de maquininha', imposto: 'Imposto', juros: 'Juros do empréstimo' }[sh.k]) : 'Despesa fixa';
+    body = (sh.tipo === 'fixa' ? `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" value="${esc(L.n)}" maxlength="40"></div>` : '') + inp('dV', 'Valor do mês (R$)', fmt(L.v)) + origSel(P.o) + stSel(P.e) + `<div class="field"><label for="dNt">Observação (opcional)</label><input class="input" id="dNt" value="${esc(L.nota || '')}" maxlength="90"></div>`
+      + (sh.tipo === 'fixa' ? `<button class="btn ghost bad" data-dre="rmfixa" data-id="${esc(sh.id)}">${S.dreRm === sh.id ? 'Toque de novo para remover' : 'Remover esta despesa'}</button>` : '');
+  } else if (sh.tipo === 'addfixa') {
+    P.o = P.o || 'marcelo'; P.e = P.e || 'ok'; S.drePick = P; t = 'Nova despesa fixa';
+    body = `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" maxlength="40" placeholder="Ex.: Internet"></div>` + inp('dV', 'Valor do mês (R$)', '') + origSel(P.o) + stSel(P.e);
+  } else if (sh.tipo === 'phibo') {
+    t = 'Números do Phibo';
+    body = `<div class="hint">Digite ou cole os totais do mês que estão no Phibo. Tudo recalcula na hora.</div><div class="field"><label for="dAte">Vendas até o dia (deixe vazio se o mês fechou)</label><input class="input" type="date" id="dAte" value="${esc(m.ate || '')}"></div>`
+      + inp('pVen', 'Vendas feitas', fmt(m.op.vendas)) + inp('pPec', 'Peças vendidas', fmt(m.op.pecas)) + inp('pTab', 'Vendas a preço de tabela (R$)', fmt(m.L.tabela.v)) + inp('pDes', 'Descontos dados (R$)', fmt(m.L.descontos.v)) + inp('pFre', 'Frete cobrado (R$)', fmt(m.L.frete.v)) + inp('pCmv', 'CMV, custo das peças (R$)', fmt(m.L.cmv.v)) + inp('pCom', 'Comissão da Dyeniffer (R$)', fmt(m.L.comissao.v)) + inp('pPad', 'Vendas para Cliente Padrão (opcional)', fmt(m.padrao));
+  } else if (sh.tipo === 'meta') {
+    t = 'Meta do mês'; body = inp('dV', 'Meta de receita líquida (R$)', fmt(m.meta)) + `<div class="hint">Escada: outubro R$ 100 mil, novembro R$ 150 mil, dezembro R$ 200 mil, janeiro R$ 120 mil.</div>`;
+  } else if (sh.tipo === 'aviso') {
+    t = 'Aviso do mês'; body = `<div class="field"><label for="dAv">Texto no topo do mês</label><textarea class="input" id="dAv" rows="4" maxlength="400">${esc(m.aviso || '')}</textarea></div>`;
+  } else if (sh.tipo === 'novomes') {
+    const ult = dreMesesLista(st).pop(); t = 'Novo mês';
+    body = `<div class="field"><label for="dMes">Mês</label><input class="input" type="month" id="dMes" value="${addMesISO(ult, 1)}"></div><div class="hint">Copia do mês anterior os valores fixos (salários, aluguel, água e luz, contador e juros). O resto fica como "Falta informar".</div>`; btn = 'Criar mês';
+  } else if (sh.tipo === 'cats') {
+    t = 'Categorias'; body = `<div class="field"><label for="dTx">Uma por linha: categoria; peças; custo; venda a preço de tabela</label><textarea class="input" id="dTx" rows="10" style="font-size:13px">${esc((m.cats || []).map(k => [k.n, k.p, fmt(k.c), fmt(k.v)].join('; ')).join('\n'))}</textarea></div>`;
+  } else if (sh.tipo === 'pag') {
+    t = 'Formas de pagamento'; body = ['Pix', 'Crédito', 'Débito', 'Dinheiro'].map((n, i) => inp('pg' + i, n + ' (R$)', fmt(((m.pag || []).find(x => x.n === n) || {}).v))).join('');
+  } else if (sh.tipo === 'vend') {
+    t = 'Vendedores'; body = `<div class="field"><label for="dTx">Um por linha: nome; venda líquida; desconto em R$; peças por venda</label><textarea class="input" id="dTx" rows="5" style="font-size:13px">${esc((m.vend || []).map(k => [k.n, fmt(k.v), fmt(k.d), fmt(k.pa)].join('; ')).join('\n'))}</textarea></div>`;
+  } else if (sh.tipo === 'pend') {
+    const p = sh.i != null ? m.pend[sh.i] : null; t = p ? 'Editar pendência' : 'Nova pendência';
+    body = `<div class="field"><label for="dTx">Texto</label><textarea class="input" id="dTx" rows="5" maxlength="500">${esc(p ? p.t : '')}</textarea></div>` + (p ? `<button class="btn ghost bad" data-dre="pendrm" data-i="${sh.i}">${S.dreRm === 'p' + sh.i ? 'Toque de novo para apagar' : 'Apagar pendência'}</button>` : '');
+  }
+  return `<div class="dre-bg" data-dre="fechar"></div><div class="dre-sheet" role="dialog" aria-label="${esc(t)}"><div class="dre-sh-h"><b>${esc(t)}</b><button data-dre="fechar" aria-label="Fechar">✕</button></div><div class="dre-sh-b">${body}</div><div class="dre-sh-f"><button class="btn" data-dre="salvar">${btn}</button></div></div>`;
+}
+
+/* ---- tela ---- */
+function telaDRE() {
+  const st = dreStore(), ms = dreMesesLista(st);
+  if (!S.dreMes || !st[S.dreMes]) S.dreMes = ls.get('belor_dremes', null) && st[ls.get('belor_dremes', null)] ? ls.get('belor_dremes', null) : ms[ms.length - 1];
+  const m = st[S.dreMes], c = dreCalc(m);
+  setTimeout(dreSyncPendentes, 300);
+  const ed = m.editado ? new Date(m.editado) : null;
+  let h = `<div class="dre-meses"><div class="seg dre-seg">${ms.map(k => `<button data-dre="mes" data-v="${k}" aria-pressed="${k === S.dreMes}">${dreNomeMes(k)}</button>`).join('')}</div><button class="dre-novo" data-dre="sheet" data-v="novomes">＋ Novo mês</button></div>`;
+  h += `<div class="dre-edit">${ed ? 'Última edição: ' + ddmm(ed.toISOString().slice(0, 10)) + ' às ' + horaDe(ed.toISOString()) : 'Ainda sem edições: valores iniciais.'}${m.ate || m.aviso ? ' · <button class="dre-lnk" data-dre="sheet" data-v="aviso">editar aviso</button>' : ''}</div>`;
+  if (m.ate && m.aviso) h += `<div class="alert warn">${IC.warn}<div>${esc(m.aviso)}</div></div>`;
+  else if (m.aviso) h += `<div class="alert warn">${IC.warn}<div>${esc(m.aviso)}</div></div>`;
+  h += dreResumo(m, c) + dreVendas(m, c) + dreCem(m, c) + dreMetaCard(m, c) + dreCascata(m, c) + dreCategorias(m) + drePagto(m) + dreVendedores(m) + dreTabela(m, c) + dreEvolucao(st, m.mes) + drePendencias(m) + dreAlertasCard(st, m, c) + dreComoEsta(m, c);
+  h += dreSheetHtml(st, m);
+  return `<div class="dre">${h}</div>`;
+}
+
+/* ---- ações ---- */
+function dreLer(id) { const el = document.getElementById(id); return el ? pnum(el.value) : null; }
+function pnum(s) {
+  let t = String(s == null ? '' : s).trim().replace(/[R$\s]/g, ''); if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const n = +t; return isFinite(n) ? n : null;
+}
+async function dreAgir(t) {
+  const a = t.dataset.dre, st = dreStore(), m = st[S.dreMes];
+  const re = () => { S._mesmaTela = true; render(); };
+  if (a === 'mes') { S.dreMes = t.dataset.v; ls.set('belor_dremes', S.dreMes); window.scrollTo(0, 0); return re(); }
+  if (a === 'sheet') { S.dreSheet = { tipo: t.dataset.v }; S.drePick = null; S.dreRm = null; return re(); }
+  if (a === 'edit') { S.dreSheet = { tipo: 'linha', k: t.dataset.k }; S.drePick = null; return re(); }
+  if (a === 'editfixa') { S.dreSheet = { tipo: 'fixa', id: t.dataset.id }; S.drePick = null; S.dreRm = null; return re(); }
+  if (a === 'addfixa') { S.dreSheet = { tipo: 'addfixa' }; S.drePick = null; return re(); }
+  if (a === 'pendadd') { S.dreSheet = { tipo: 'pend', i: null }; return re(); }
+  if (a === 'pendedit') { S.dreSheet = { tipo: 'pend', i: +t.dataset.i }; S.dreRm = null; return re(); }
+  if (a === 'pendtoggle') { const p = m.pend[+t.dataset.i]; if (p) { p.f = !p.f; await dreSalvar(m, true); } return re(); }
+  if (a === 'fechar') { S.dreSheet = null; S.drePick = null; S.dreRm = null; return re(); }
+  if (a === 'pick') {
+    const g = t.dataset.g; S.drePick = Object.assign(S.drePick || {}, { [g]: t.dataset.v });
+    t.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === t))); return;
+  }
+  if (a === 'rmfixa') { if (S.dreRm === t.dataset.id) { m.fixas = m.fixas.filter(f => f.id !== t.dataset.id); S.dreSheet = null; S.dreRm = null; S.drePick = null; await dreSalvar(m); return re(); } S.dreRm = t.dataset.id; return re(); }
+  if (a === 'pendrm') { if (S.dreRm === 'p' + t.dataset.i) { m.pend.splice(+t.dataset.i, 1); S.dreSheet = null; S.dreRm = null; await dreSalvar(m); return re(); } S.dreRm = 'p' + t.dataset.i; return re(); }
+  if (a === 'salvar') {
+    const sh = S.dreSheet; if (!sh) return; const P = S.drePick || {}; const val = id => dreLer(id); const txt = id => (document.getElementById(id) || {}).value || '';
+    if (sh.tipo === 'linha') { const L = m.L[sh.k], v = val('dV'); if (v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim() }); }
+    else if (sh.tipo === 'fixa') { const L = m.fixas.find(f => f.id === sh.id), v = val('dV'); if (!L || v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { n: txt('dN').trim() || L.n, v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim() }); }
+    else if (sh.tipo === 'addfixa') { const v = val('dV'), n = txt('dN').trim(); if (!n || v == null || v < 0) return toast('Preencha o nome e o valor'); m.fixas.push({ id: 'x' + Date.now().toString(36), n, v: r2d(v), o: P.o || 'marcelo', e: P.e || 'ok', nota: '' }); }
+    else if (sh.tipo === 'phibo') {
+      const g = (id, f) => { const v = val(id); return v == null ? f : r2d(v); };
+      m.op.vendas = g('pVen', m.op.vendas); m.op.pecas = g('pPec', m.op.pecas); m.padrao = val('pPad');
+      [['pTab', 'tabela'], ['pDes', 'descontos'], ['pFre', 'frete'], ['pCmv', 'cmv'], ['pCom', 'comissao']].forEach(([id, k]) => { const v = val(id); if (v != null) Object.assign(m.L[k], { v: r2d(v), o: 'phibo', e: 'ok' }); });
+      m.ate = txt('dAte') || '';
+    }
+    else if (sh.tipo === 'meta') { const v = val('dV'); if (!(v > 0)) return toast('Digite a meta'); m.meta = v; }
+    else if (sh.tipo === 'aviso') m.aviso = txt('dAv').trim().slice(0, 400);
+    else if (sh.tipo === 'novomes') {
+      const novo = txt('dMes'); if (!/^\d{4}-\d{2}$/.test(novo)) return toast('Escolha o mês'); if (st[novo]) { S.dreMes = novo; S.dreSheet = null; return re(); }
+      const ant = dreMesesLista(st).filter(k => k < novo).pop() || dreMesesLista(st).pop(), b = st[ant];
+      const zero = () => dreL(0, 'est', 'falta');
+      const nm = { mes: novo, meta: DRE_META_ESCADA[novo] || b.meta, ate: '', aviso: '', padrao: null, L: { tabela: zero(), descontos: zero(), frete: zero(), cmv: zero(), comissao: zero(), taxas: zero(), imposto: zero(), juros: Object.assign({}, b.L.juros, { nota: '' }) }, fixas: b.fixas.map(f => ['sal', 'alu', 'agua', 'cont'].includes(f.id) ? Object.assign({}, f, { nota: 'Copiado do mês anterior' }) : Object.assign({}, f, { v: 0, o: 'est', e: 'falta', nota: '' })), op: { vendas: 0, pecas: 0 }, cats: [], pag: [], vend: [], pend: dreP(DRE_PEND_BASE), editado: '' };
+      S.dreMes = novo; ls.set('belor_dremes', novo); S.dreSheet = null; await dreSalvar(nm); return re();
+    }
+    else if (sh.tipo === 'cats') m.cats = txt('dTx').split('\n').map(l => l.split(';').map(x => x.trim())).filter(x => x[0] && pnum(x[3]) != null).map(x => ({ n: x[0], p: pnum(x[1]) || 0, c: pnum(x[2]) || 0, v: pnum(x[3]) }));
+    else if (sh.tipo === 'pag') m.pag = ['Pix', 'Crédito', 'Débito', 'Dinheiro'].map((n, i) => ({ n, v: val('pg' + i) || 0 })).filter(x => x.v > 0);
+    else if (sh.tipo === 'vend') m.vend = txt('dTx').split('\n').map(l => l.split(';').map(x => x.trim())).filter(x => x[0] && pnum(x[1]) != null).map(x => ({ n: x[0], v: pnum(x[1]), d: pnum(x[2]) || 0, pa: pnum(x[3]) || 0 }));
+    else if (sh.tipo === 'pend') { const tx = txt('dTx').trim(); if (!tx) return toast('Escreva a pendência'); if (sh.i != null) m.pend[sh.i].t = tx; else m.pend.push({ id: 'p' + Date.now().toString(36), t: tx, f: false }); }
+    S.dreSheet = null; S.drePick = null; S.dreRm = null;
+    await dreSalvar(m); return re();
+  }
+}
+document.addEventListener('click', e => { const t = e.target.closest('[data-dre]'); if (t) { e.preventDefault(); dreAgir(t); } });
 
 /* ---------------- ações ---------------- */
 document.addEventListener('click', async e => {
@@ -1382,7 +1768,7 @@ async function iniciar() {
     if (!S.pin || document.visibilityState !== 'visible') return;
     if (!forcar && Date.now() - S.ultimaBusca < 20000) return;
     await buscar(S.pin, true); S._mesmaTela = true;
-    if (!document.querySelector('input:focus')) render();
+    if (!document.querySelector('input:focus') && !S.dreSheet) render();
   };
   setInterval(() => { if (Date.now() - S.ultimaBusca > 110000) atualizar(); }, 30000);
   document.addEventListener('visibilitychange', () => atualizar());
