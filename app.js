@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.7.1';
+const VERSAO = '1.7.2';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -32,7 +32,7 @@ const ls = {
 };
 const qs = new URLSearchParams(location.search);
 const S = {
-  api: qs.get('api') || ls.get('belor_api', API_PADRAO),
+  api: API_PADRAO,   // fixo: um link com ?api= não pode mandar o código da loja para outro servidor
   pin: qs.get('pin') || ls.get('belor_pin', null),
   data: ls.get('belor_cache', null),
   tab: qs.get('tab') || ls.get('belor_tab', 'hoje'),
@@ -47,7 +47,11 @@ const S = {
   somOn: ls.get('belor_som', true),
   loading: false, erro: null, ultimaBusca: 0, abertos: {}
 };
-if (qs.get('pin')) ls.set('belor_pin', qs.get('pin'));
+if (qs.get('pin')) {
+  ls.set('belor_pin', qs.get('pin'));
+  const semPin = new URLSearchParams(location.search); semPin.delete('pin');   // o código não fica no endereço nem no histórico
+  try { history.replaceState(null, '', location.pathname + (semPin.toString() ? '?' + semPin : '') + location.hash); } catch (e) {}
+}
 
 /* ---------------- utilidades ---------------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -142,7 +146,12 @@ function metas() {
   if (L.mes === hojeISO().slice(0, 7)) Object.assign(M, L.valores || {}); // ajuste feito aqui e ainda não confirmado pelo servidor
   return M;
 }
-const fato = id => (S.data && S.data.fatos && S.data.fatos[id]) ? `<div class="fato">${mascara(S.data.fatos[id])}</div>` : '';
+// Texto que vem do servidor: só negrito, itálico, quebra de linha e <span class="...">; o resto aparece como texto.
+const textoSeguro = t => esc(t)
+  .replace(/&lt;(\/?)(b|strong|i|em|br)\s*\/?&gt;/gi, '<$1$2>')
+  .replace(/&lt;span class=&quot;([a-z0-9 _-]*)&quot;&gt;/gi, '<span class="$1">').replace(/&lt;\/span&gt;/gi, '</span>')
+  .replace(/&amp;(#?[a-z0-9]+;)/gi, '&$1');
+const fato = id => (S.data && S.data.fatos && S.data.fatos[id]) ? `<div class="fato">${mascara(textoSeguro(S.data.fatos[id]))}</div>` : '';
 
 async function buscar(pin, silencioso) {
   if (S.loading) return;
