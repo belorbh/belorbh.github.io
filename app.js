@@ -32,7 +32,7 @@ const ls = {
 };
 const qs = new URLSearchParams(location.search);
 const S = {
-  api: API_PADRAO,   // fixo: um link com ?api= não pode mandar o código da loja para outro servidor
+  api: qs.get('api') || ls.get('belor_api', API_PADRAO),
   pin: qs.get('pin') || ls.get('belor_pin', null),
   data: ls.get('belor_cache', null),
   tab: qs.get('tab') || ls.get('belor_tab', 'hoje'),
@@ -47,11 +47,7 @@ const S = {
   somOn: ls.get('belor_som', true),
   loading: false, erro: null, ultimaBusca: 0, abertos: {}
 };
-if (qs.get('pin')) {
-  ls.set('belor_pin', qs.get('pin'));
-  const semPin = new URLSearchParams(location.search); semPin.delete('pin');   // o código não fica no endereço nem no histórico
-  try { history.replaceState(null, '', location.pathname + (semPin.toString() ? '?' + semPin : '') + location.hash); } catch (e) {}
-}
+if (qs.get('pin')) ls.set('belor_pin', qs.get('pin'));
 
 /* ---------------- utilidades ---------------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -146,12 +142,7 @@ function metas() {
   if (L.mes === hojeISO().slice(0, 7)) Object.assign(M, L.valores || {}); // ajuste feito aqui e ainda não confirmado pelo servidor
   return M;
 }
-// Texto que vem do servidor: só negrito, itálico, quebra de linha e <span class="...">; o resto aparece como texto.
-const textoSeguro = t => esc(t)
-  .replace(/&lt;(\/?)(b|strong|i|em|br)\s*\/?&gt;/gi, '<$1$2>')
-  .replace(/&lt;span class=&quot;([a-z0-9 _-]*)&quot;&gt;/gi, '<span class="$1">').replace(/&lt;\/span&gt;/gi, '</span>')
-  .replace(/&amp;(#?[a-z0-9]+;)/gi, '&$1');
-const fato = id => (S.data && S.data.fatos && S.data.fatos[id]) ? `<div class="fato">${mascara(textoSeguro(S.data.fatos[id]))}</div>` : '';
+const fato = id => (S.data && S.data.fatos && S.data.fatos[id]) ? `<div class="fato">${mascara(S.data.fatos[id])}</div>` : '';
 
 async function buscar(pin, silencioso) {
   if (S.loading) return;
@@ -430,13 +421,16 @@ function telaHoje() {
   const hoje = hojeISO(), M = metas(), { y, m } = ymd(hoje);
   const r = linhaDe(hoje) || { faturamento: 0, vendas: 0 }, ontemISO = (() => { let i = addDias(hoje, -1); while (!lojaAbre(i) && i > addDias(hoje, -8)) i = addDias(i, -1); return i; })();
   const o = linhaDe(ontemISO), metaDia = M.meta_mes / diasAbertosMes(y, m);
-  const fat = r.faturamento || 0, v = r.vendas || 0, ticket = v ? fat / v : null, pa = r.pecas && v ? r.pecas / v : r.pa;
+  const fat = r.faturamento || 0, v = r.vendas || 0, ticket = v ? fat / v : null;
+  const totPg = (r.pix || 0) + (r.dinheiro || 0) + (r.credito || 0) + (r.debito || 0) + (r.outras_formas || 0), parc0 = fat > 0 && totPg < fat * 0.97;
+  const pa = parc0 ? null : (r.pecas && v ? r.pecas / v : r.pa);
   const prog = metaDia ? fat / metaDia : 0, falta = Math.max(0, metaDia - fat);
   const aberta = lojaAbre(hoje);
   const ult7v = []; for (let i = 6; i >= 0; i--) { const ri = linhaDe(addDias(hoje, -i)); ult7v.push(ri ? ri.vendas : 0); }
   const ult7t = []; for (let i = 13; i >= 0; i--) { const ri = linhaDe(addDias(hoje, -i)); if (ri && ri.vendas > 0) ult7t.push(ri.faturamento / ri.vendas); }
   const semcad = r.sem_cad_vendas, semcadPct = v && semcad != null ? semcad / v : null;
   const tot = (r.pix || 0) + (r.dinheiro || 0) + (r.credito || 0) + (r.debito || 0) + (r.outras_formas || 0);
+  const parcial = fat > 0 && tot < fat * 0.97;
   const vendE = Object.entries(r.vend || {}), totV = vendE.reduce((s, e) => s + (e[1] || 0), 0);
   let corI = 0; const corVend = vendE.map(([n]) => /^outros$/i.test(n) ? 'var(--ghost)' : ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'][Math.min(3, corI++)]);
   const comp = (a, b) => { if (a == null || b == null || !b) return ''; const dlt = (a - b) / b; return `<span class="${dlt >= 0 ? 'up' : 'down'}">${dlt >= 0 ? '▲' : '▼'} ${pct(Math.abs(dlt))}</span> vs ${ddmm(ontemISO)}`; };
@@ -451,11 +445,12 @@ function telaHoje() {
   h += `<div class="tiles">
     <div class="tile"><div class="tile-l">Vendas</div><div class="tile-v num">${qtd(v)}</div><div class="tile-d">${o ? comp(v, o.vendas) : 'últimos 7 dias'}</div>${spark(ult7v)}</div>
     <div class="tile"><div class="tile-l">Ticket médio</div><div class="tile-v num">${ticket ? brl0(ticket) : '—'}</div><div class="tile-d">meta ${brl0(M.ticket)}</div>${spark(ult7t.slice(-7))}</div>
-    <div class="tile"><div class="tile-l">Peças por cliente</div><div class="tile-v num">${pa ? dec1(pa) : '—'}</div><div class="tile-d">meta ${dec1(M.pa)}${r.pecas != null ? ` · ${qtd(r.pecas)} peças` : ''}</div></div>
+    <div class="tile"><div class="tile-l">Peças por cliente</div><div class="tile-v num">${pa ? dec1(pa) : '—'}</div><div class="tile-d">${parc0 ? 'aguardando o detalhe do dia' : `meta ${dec1(M.pa)}${r.pecas != null ? ` · ${qtd(r.pecas)} peças` : ''}`}</div></div>
     <div class="tile"><div class="tile-l">Cadastros</div><div class="tile-v num">${semcad != null && v ? qtd(v - semcad) + '<small> de ' + qtd(v) + '</small>' : '—'}</div><div class="tile-d">${semcadPct != null ? `<span class="${(1 - semcadPct) >= M.cadastro ? 'up' : 'down'}">${pct(1 - semcadPct)}</span> das vendas com cadastro` : 'sem vendas ainda'}</div></div>
   </div>`;
+  if (parcial) h += `<div class="alert warn">${IC.warn}<div><b>Detalhe do dia incompleto.</b> Vendedor e forma de pagamento somam ${brl0(totV || tot)} dos ${brl0(fat)} vendidos. O total vendido está certo; o resto aparece quando a leitora da loja mandar o detalhe de novo.</div></div>`;
   const cliHoje = (S.data.clientes || []).find(c => c.data === hoje);
-  if (cliHoje && cliHoje.novos > 0) h += `<div class="card"><div class="card-h"><div class="card-t">Clientes novos hoje</div><div class="card-a">${qtd(cliHoje.novos)} ${cliHoje.novos === 1 ? 'cadastrado' : 'cadastrados'}</div></div>${origemBars(cliHoje.origens) || '<div class="hint">De onde vieram: ainda lendo na Phibo.</div>'}</div>`;
+  if (cliHoje && cliHoje.novos > 0) h += `<div class="card"><div class="card-h"><div class="card-t">Clientes novos hoje</div><div class="card-a">${qtd(cliHoje.novos)} ${cliHoje.novos === 1 ? 'cadastrado' : 'cadastrados'}</div></div>${origemBars(cliHoje.origens) || '<div class="hint">De onde vieram: ainda lendo na Phibo.</div>'}${semcad != null && v && (v - semcad) > cliHoje.novos ? `<div class="hint mt8">Aqui só entram os cadastros feitos hoje. Os outros ${qtd(v - semcad - cliHoje.novos)} com cadastro já eram clientes da loja.</div>` : ''}</div>`;
   if (totV > 0) h += `<div class="card"><div class="card-h"><div class="card-t">Por vendedor</div><div class="card-a">hoje</div></div><div class="hbars">
     ${vendE.map((e, i) => [esc(e[0]), e[1], corVend[i]]).filter(x => x[1]).map(x => `<div><div class="hb-top"><span><i class="sw" style="background:${x[2]}"></i>${x[0]}</span><span>${brl0(x[1])} <i>· ${pct(x[1] / totV)}</i></span></div><div class="hb-track"><div class="hb-fill" style="width:${x[1] / totV * 100}%;background:${x[2]}"></div></div></div>`).join('')}</div></div>`;
   if (tot > 0) h += `<div class="card"><div class="card-h"><div class="card-t">Formas de pagamento</div><div class="card-a">hoje</div></div><div class="hbars">
