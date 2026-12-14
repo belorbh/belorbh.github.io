@@ -7,10 +7,10 @@
 'use strict';
 
 /* ---------------- configuração ---------------- */
-const API_PADRAO = 'https://script.google.com/macros/s/AKfycbwp29On9-npjl4QyiiJ_Q9g6tIKjmwTbdtq05uGk4D06_VR12A6xAeZpVHZRnH8UVGN/exec';
+const API_PADRAO = 'https://script.google.com/macros/s/AKfycbxFQNB4wuxtckpDnNt5r-sI3SCfRQaziS-YdbQNqi49h70cER5xYG6PzPYjoy8RCQncJg/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.7.2';
+const VERSAO = '1.8.0';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
