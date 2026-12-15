@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbxFQNB4wuxtckpDnNt5r-sI3SCfRQaziS-YdbQNqi49h70cER5xYG6PzPYjoy8RCQncJg/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.8.0';
+const VERSAO = '1.8.1';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -1362,11 +1362,26 @@ function dreAuto(m) {
   if (fa && !fa.man && an.length) Object.assign(fa, { v: r2d(sum(an, a => a.gasto)), o: 'meta', e: 'ok', nota: 'Painel de anúncios · atualiza sozinho' });
   return m;
 }
+/** Monta o mês novo a partir do anterior: despesas fixas "todo mês" (sal, aluguel, água, contador etc.)
+ * vêm copiadas; o resto (tabela, descontos, cmv...) fica em branco, "Falta informar". */
+function dreNovoMesObj(st, novo) {
+  const ant = dreMesesLista(st).filter(k => k < novo).pop() || dreMesesLista(st).pop(), b = st[ant];
+  const zero = () => dreL(0, 'est', 'falta');
+  return { mes: novo, meta: DRE_META_ESCADA[novo] || b.meta, ate: '', aviso: '', padrao: null, L: { tabela: zero(), descontos: zero(), frete: zero(), cmv: zero(), comissao: zero(), taxas: zero(), imposto: zero(), juros: Object.assign({}, b.L.juros, { nota: '' }) }, fixas: b.fixas.map(f => (f.rep != null ? f.rep : ['sal', 'alu', 'agua', 'cont'].includes(f.id)) ? Object.assign({}, f, { rep: true, man: false, nota: 'Copiado do mês anterior' }) : Object.assign({}, f, { v: 0, o: 'est', e: 'falta', nota: '', man: false })), op: { vendas: 0, pecas: 0 }, cats: [], pag: [], vend: [], pend: dreP(DRE_PEND_BASE), editado: '', auto: true, cmvPct: b.cmvPct != null ? b.cmvPct : null };
+}
 function dreStore() {
   const out = dreSeed();
   ((S.data && S.data.dre) || []).forEach(r => { try { const m = JSON.parse(r.json); if (m && /^\d{4}-\d{2}$/.test(m.mes)) out[m.mes] = m; } catch (e) {} });
   const pend = ls.get('belor_dre_pend', {});
   for (const k in pend) out[k] = pend[k];
+  // vira o mês sozinho: assim que o calendário muda, o mês novo já aparece com as despesas fixas copiadas.
+  const atual = hojeISO().slice(0, 7);
+  if (!out[atual] && Object.keys(out).length && !S._dreAutoCriando) {
+    const nm = dreNovoMesObj(out, atual);
+    out[atual] = nm;
+    S._dreAutoCriando = true;
+    dreSalvar(nm, true).then(() => { S._dreAutoCriando = false; });
+  }
   for (const k in out) dreAuto(out[k]);
   return out;
 }
@@ -1708,9 +1723,7 @@ async function dreAgir(t) {
     else if (sh.tipo === 'aviso') m.aviso = txt('dAv').trim().slice(0, 400);
     else if (sh.tipo === 'novomes') {
       const novo = txt('dMes'); if (!/^\d{4}-\d{2}$/.test(novo)) return toast('Escolha o mês'); if (st[novo]) { S.dreMes = novo; S.dreSheet = null; return re(); }
-      const ant = dreMesesLista(st).filter(k => k < novo).pop() || dreMesesLista(st).pop(), b = st[ant];
-      const zero = () => dreL(0, 'est', 'falta');
-      const nm = { mes: novo, meta: DRE_META_ESCADA[novo] || b.meta, ate: '', aviso: '', padrao: null, L: { tabela: zero(), descontos: zero(), frete: zero(), cmv: zero(), comissao: zero(), taxas: zero(), imposto: zero(), juros: Object.assign({}, b.L.juros, { nota: '' }) }, fixas: b.fixas.map(f => (f.rep != null ? f.rep : ['sal', 'alu', 'agua', 'cont'].includes(f.id)) ? Object.assign({}, f, { rep: true, man: false, nota: 'Copiado do mês anterior' }) : Object.assign({}, f, { v: 0, o: 'est', e: 'falta', nota: '', man: false })), op: { vendas: 0, pecas: 0 }, cats: [], pag: [], vend: [], pend: dreP(DRE_PEND_BASE), editado: '', auto: true, cmvPct: b.cmvPct != null ? b.cmvPct : null };
+      const nm = dreNovoMesObj(st, novo);
       S.dreMes = novo; ls.set('belor_dremes', novo); S.dreSheet = null; await dreSalvar(nm); return re();
     }
     else if (sh.tipo === 'cats') m.cats = txt('dTx').split('\n').map(l => l.split(';').map(x => x.trim())).filter(x => x[0] && pnum(x[3]) != null).map(x => ({ n: x[0], p: pnum(x[1]) || 0, c: pnum(x[2]) || 0, v: pnum(x[3]) }));
