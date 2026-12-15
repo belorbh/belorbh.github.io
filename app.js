@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbxFQNB4wuxtckpDnNt5r-sI3SCfRQaziS-YdbQNqi49h70cER5xYG6PzPYjoy8RCQncJg/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.8.1';
+const VERSAO = '1.8.2';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -1367,7 +1367,11 @@ function dreAuto(m) {
 function dreNovoMesObj(st, novo) {
   const ant = dreMesesLista(st).filter(k => k < novo).pop() || dreMesesLista(st).pop(), b = st[ant];
   const zero = () => dreL(0, 'est', 'falta');
-  return { mes: novo, meta: DRE_META_ESCADA[novo] || b.meta, ate: '', aviso: '', padrao: null, L: { tabela: zero(), descontos: zero(), frete: zero(), cmv: zero(), comissao: zero(), taxas: zero(), imposto: zero(), juros: Object.assign({}, b.L.juros, { nota: '' }) }, fixas: b.fixas.map(f => (f.rep != null ? f.rep : ['sal', 'alu', 'agua', 'cont'].includes(f.id)) ? Object.assign({}, f, { rep: true, man: false, nota: 'Copiado do mês anterior' }) : Object.assign({}, f, { v: 0, o: 'est', e: 'falta', nota: '', man: false })), op: { vendas: 0, pecas: 0 }, cats: [], pag: [], vend: [], pend: dreP(DRE_PEND_BASE), editado: '', auto: true, cmvPct: b.cmvPct != null ? b.cmvPct : null };
+  // cmvPct: usa o já calculado do mês anterior; se ainda não foi calculado neste render
+  // (ex.: mês virou antes do dreAuto rodar em cima do mês anterior), deriva na hora do
+  // próprio custo/tabela do mês anterior, pra nunca nascer com CMV zerado (100% de margem).
+  const cmvPctAnt = b.cmvPct != null ? b.cmvPct : (b.L.tabela.v > 0 && b.L.cmv.v > 0 ? b.L.cmv.v / b.L.tabela.v : null);
+  return { mes: novo, meta: DRE_META_ESCADA[novo] || b.meta, ate: '', aviso: '', padrao: null, L: { tabela: zero(), descontos: zero(), frete: zero(), cmv: zero(), comissao: zero(), taxas: zero(), imposto: zero(), juros: Object.assign({}, b.L.juros, { nota: '' }) }, fixas: b.fixas.map(f => (f.rep != null ? f.rep : ['sal', 'alu', 'agua', 'cont'].includes(f.id)) ? Object.assign({}, f, { rep: true, man: false, nota: 'Copiado do mês anterior' }) : Object.assign({}, f, { v: 0, o: 'est', e: 'falta', nota: '', man: false })), op: { vendas: 0, pecas: 0 }, cats: [], pag: [], vend: [], pend: dreP(DRE_PEND_BASE), editado: '', auto: true, cmvPct: cmvPctAnt };
 }
 function dreStore() {
   const out = dreSeed();
