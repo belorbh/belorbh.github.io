@@ -10,7 +10,7 @@
 const API_PADRAO = 'https://script.google.com/macros/s/AKfycbxFQNB4wuxtckpDnNt5r-sI3SCfRQaziS-YdbQNqi49h70cER5xYG6PzPYjoy8RCQncJg/exec';
 const BOLETIM_URL = 'https://claude.ai/artifact/ToAKhvVxycLAc4N1jP56du';
 const TZ = 'America/Sao_Paulo';
-const VERSAO = '1.8.2';
+const VERSAO = '1.8.3';
 const METAS_PADRAO = {
   meta_mes: 100000,     // faturamento do mês (R$)
   ticket: 200,          // ticket médio alvo (R$)
@@ -1344,6 +1344,8 @@ function dreAuto(m) {
   if (m.cmvPct != null) set('cmv', tab * m.cmvPct, 'est', 'est', 'Estimado: mesma proporção do custo já lido no Phibo (' + pct(m.cmvPct) + ' da tabela)');
   const dy = sum(rows, r => (r.vend || {})['Dyeniffer']);
   if (dy > 0) set('comissao', dy * 0.03, 'calc', 'ok', '3% das vendas da Dyeniffer · atualiza sozinho');
+  const outrosVend = sum(rows, r => (r.vend || {})['Outros']);
+  m.fixas.forEach(f => { if (f.comissaoPct > 0 && !f.man && outrosVend > 0) Object.assign(f, { v: r2d(outrosVend * f.comissaoPct / 100), o: 'calc', e: 'ok', nota: f.comissaoPct + '% das vendas de Outros vendedores · atualiza sozinho' }); });
   const cart = sum(rows, r => r.credito) + sum(rows, r => r.debito);
   if (cart > 0) set('taxas', cart * 0.029, 'est', 'est', '2,9% do cartão · estimado');
   const vd = sum(rows, r => r.vendas), pc = sum(rows, r => r.pecas);
@@ -1622,11 +1624,11 @@ function dreSheetHtml(st, m) {
     const L = sh.tipo === 'linha' ? m.L[sh.k] : m.fixas.find(f => f.id === sh.id); if (!L) return '';
     P.o = P.o || L.o; P.e = P.e || L.e; if (sh.tipo === 'fixa') P.r = P.r || (L.rep ? 'sim' : 'nao'); S.drePick = P;
     t = sh.tipo === 'linha' ? ({ tabela: 'Vendas a preço de tabela', descontos: 'Descontos dados', frete: 'Frete cobrado', cmv: 'CMV (custo das peças)', comissao: 'Comissão da Dyeniffer', taxas: 'Taxas de maquininha', imposto: 'Imposto', juros: 'Juros do empréstimo' }[sh.k]) : 'Despesa fixa';
-    body = (sh.tipo === 'fixa' ? `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" value="${esc(L.n)}" maxlength="40"></div>` : '') + inp('dV', 'Valor do mês (R$)', fmt(L.v)) + (sh.tipo === 'fixa' ? repSel(P.r) : '') + origSel(P.o) + stSel(P.e) + `<div class="field"><label for="dNt">Observação (opcional)</label><input class="input" id="dNt" value="${esc(L.nota || '')}" maxlength="90"></div>`
+    body = (sh.tipo === 'fixa' ? `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" value="${esc(L.n)}" maxlength="40"></div>` : '') + inp('dV', 'Valor do mês (R$)', fmt(L.v)) + (sh.tipo === 'fixa' ? inp('dPct', '% de comissão sobre vendas de Outros vendedores (opcional)', fmt(L.comissaoPct)) : '') + (sh.tipo === 'fixa' ? repSel(P.r) : '') + origSel(P.o) + stSel(P.e) + `<div class="field"><label for="dNt">Observação (opcional)</label><input class="input" id="dNt" value="${esc(L.nota || '')}" maxlength="90"></div>`
       + (L.man ? `<button class="btn ghost" data-dre="voltaauto" data-k="${sh.tipo === 'fixa' ? 'f:' + esc(sh.id) : sh.k}">Voltar a atualizar sozinho</button>` : '') + (sh.tipo === 'fixa' ? `<button class="btn ghost bad" data-dre="rmfixa" data-id="${esc(sh.id)}">${S.dreRm === sh.id ? 'Toque de novo para remover' : 'Remover esta despesa'}</button>` : '');
   } else if (sh.tipo === 'addfixa') {
     P.o = P.o || 'marcelo'; P.e = P.e || 'ok'; P.r = P.r || 'nao'; S.drePick = P; t = 'Nova despesa';
-    body = `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" maxlength="40" placeholder="Ex.: Internet"></div>` + inp('dV', 'Valor do mês (R$)', '') + repSel(P.r) + origSel(P.o) + stSel(P.e);
+    body = `<div class="field"><label for="dN">Nome</label><input class="input" id="dN" maxlength="40" placeholder="Ex.: Internet"></div>` + inp('dV', 'Valor do mês (R$)', '') + inp('dPct', '% de comissão sobre vendas de Outros vendedores (opcional)', '') + repSel(P.r) + origSel(P.o) + stSel(P.e);
   } else if (sh.tipo === 'phibo') {
     t = 'Números do Phibo';
     body = `<div class="hint">Digite ou cole os totais do mês que estão no Phibo. Tudo recalcula na hora.</div><div class="field"><label for="dAte">Vendas até o dia (deixe vazio se o mês fechou)</label><input class="input" type="date" id="dAte" value="${esc(m.ate || '')}"></div>`
@@ -1654,7 +1656,7 @@ function dreSheetHtml(st, m) {
 /* ---- despesas ---- */
 function dreDespesas(m, c) {
   const fx = m.fixas.slice().sort((a, b) => (b.v || 0) - (a.v || 0));
-  const rows = fx.map(f => `<div class="dsp"><button class="dsp-b" data-dre="editfixa" data-id="${esc(f.id)}"><div class="nm"><b>${esc(f.n)}</b><div class="tg">${dreTag(f.o)}${dreSt(f.e, f.o)}${f.rep ? '<span class="dre-st rp">Todo mês</span>' : ''}</div>${f.nota ? `<div class="nt">${esc(f.nota)}</div>` : ''}</div><span class="vl">${brl(f.v || 0)}</span></button><button class="dsp-x" data-dre="rmfixa" data-id="${esc(f.id)}" aria-label="Remover ${esc(f.n)}">${S.dreRm === f.id ? 'Remover?' : '✕'}</button></div>`).join('');
+  const rows = fx.map(f => `<div class="dsp"><button class="dsp-b" data-dre="editfixa" data-id="${esc(f.id)}"><div class="nm"><b>${esc(f.n)}</b><div class="tg">${dreTag(f.o)}${dreSt(f.e, f.o)}${f.rep ? '<span class="dre-st rp">Todo mês</span>' : ''}${f.comissaoPct ? `<span class="dre-st rp">${f.comissaoPct}% de Outros</span>` : ''}</div>${f.nota ? `<div class="nt">${esc(f.nota)}</div>` : ''}</div><span class="vl">${brl(f.v || 0)}</span></button><button class="dsp-x" data-dre="rmfixa" data-id="${esc(f.id)}" aria-label="Remover ${esc(f.n)}">${S.dreRm === f.id ? 'Remover?' : '✕'}</button></div>`).join('');
   return `<div class="card"><div class="card-h"><div class="card-t">Despesas de ${dreNomeMes(m.mes)}</div></div>
     <div class="dre-mini"><div><span>Total das despesas</span><b>${brl(c.fixas)}</b></div><div><span>Comissão, taxas e imposto</span><b>${brl(c.com + c.tx + c.imp)}</b></div><div><span>Sobrou no mês</span><b>${brl(c.op)}</b></div></div>
     <button class="btn dsp-add" data-dre="addfixa">＋ Adicionar despesa</button>
@@ -1714,8 +1716,20 @@ async function dreAgir(t) {
   if (a === 'salvar') {
     const sh = S.dreSheet; if (!sh) return; const P = S.drePick || {}; const val = id => dreLer(id); const txt = id => (document.getElementById(id) || {}).value || '';
     if (sh.tipo === 'linha') { const L = m.L[sh.k], v = val('dV'); if (v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim(), man: true }); }
-    else if (sh.tipo === 'fixa') { const L = m.fixas.find(f => f.id === sh.id), v = val('dV'); if (!L || v == null || v < 0) return toast('Digite um valor válido'); Object.assign(L, { n: txt('dN').trim() || L.n, v: r2d(v), o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim(), rep: (P.r || (L.rep ? 'sim' : 'nao')) === 'sim' }); if (L.id === 'anu') L.man = true; }
-    else if (sh.tipo === 'addfixa') { const v = val('dV'), n = txt('dN').trim(); if (!n || v == null || v < 0) return toast('Preencha o nome e o valor'); m.fixas.push({ id: 'x' + Date.now().toString(36), n, v: r2d(v), o: P.o || 'marcelo', e: P.e || 'ok', nota: '', rep: P.r === 'sim' }); }
+    else if (sh.tipo === 'fixa') {
+      const L = m.fixas.find(f => f.id === sh.id); if (!L) return;
+      const v = val('dV'), pct = val('dPct'), temPct = pct != null && pct > 0;
+      if (!temPct && (v == null || v < 0)) return toast('Digite um valor válido');
+      Object.assign(L, { n: txt('dN').trim() || L.n, o: P.o || L.o, e: P.e || L.e, nota: txt('dNt').trim(), rep: (P.r || (L.rep ? 'sim' : 'nao')) === 'sim' });
+      if (temPct) { L.comissaoPct = pct; L.man = false; } else { L.comissaoPct = null; L.v = r2d(v); }
+      if (L.id === 'anu') L.man = true;
+    }
+    else if (sh.tipo === 'addfixa') {
+      const v = val('dV'), n = txt('dN').trim(), pct = val('dPct'), temPct = pct != null && pct > 0;
+      if (!n) return toast('Preencha o nome');
+      if (!temPct && (v == null || v < 0)) return toast('Preencha o valor ou a porcentagem de comissão');
+      m.fixas.push({ id: 'x' + Date.now().toString(36), n, v: temPct ? 0 : r2d(v), o: P.o || 'marcelo', e: P.e || 'ok', nota: '', rep: P.r === 'sim', comissaoPct: temPct ? pct : null });
+    }
     else if (sh.tipo === 'phibo') {
       const g = (id, f) => { const v = val(id); return v == null ? f : r2d(v); };
       m.op.vendas = g('pVen', m.op.vendas); m.op.pecas = g('pPec', m.op.pecas); m.padrao = val('pPad');
